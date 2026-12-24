@@ -1,0 +1,869 @@
+/* Painel de acompanhamento. Página genérica: todo o conteúdo vem de dados/plano.json, no repositório
+   privado, lido com a chave de acesso de quem abre. O andamento fica em dados/andamento.json, no mesmo
+   repositório. Na versão local, o plano vem dentro da página e o andamento fica no navegador. */
+(() => {
+'use strict';
+
+/* ---------------------------------------------------------------- utilidades */
+const API = 'https://api.github.com', NS = 'http://www.w3.org/2000/svg';
+const $ = (s, r = document) => r.querySelector(s);
+const COLECOES = ['config', 'tarefas', 'extras', 'medidas', 'tecnicos', 'gastos', 'meses', 'riscos', 'horas', 'diario'];
+
+function h(tag, at, ...filhos) {
+  const el = tag.startsWith('svg:') ? document.createElementNS(NS, tag.slice(4)) : document.createElement(tag);
+  for (const [k, v] of Object.entries(at || {})) {
+    if (v == null || v === false) continue;
+    if (k.startsWith('on')) el.addEventListener(k.slice(2), v);
+    else if (k === 'est') for (const [p, x] of Object.entries(v)) el.style.setProperty(p, x);
+    else if (k === 'valor') el.value = v;
+    else el.setAttribute(k, v === true ? '' : v);
+  }
+  for (const f of filhos.flat(Infinity)) if (f != null && f !== false) el.append(f instanceof Node ? f : String(f));
+  return el;
+}
+const opcoes = (lista, atual) => lista.map(([v, r]) => h('option', { value: v, selected: String(v) === String(atual ?? '') }, r));
+const fonteDe = f => /^\d/.test(f) ? `estudo, seção ${f}` : /^plano/.test(f) ? f.replace('plano', 'plano de negócios') : `estudo, ${f}`;
+const doisD = n => String(n).padStart(2, '0');
+const isoDe = d => `${d.getFullYear()}-${doisD(d.getMonth() + 1)}-${doisD(d.getDate())}`;
+const deIso = s => { const [a, m, d] = s.split('-').map(Number); return new Date(a, m - 1, d); };
+const hoje = () => isoDe(new Date());
+const maisDias = (s, n) => { const d = deIso(s); d.setDate(d.getDate() + n); return isoDe(d); };
+const maisMeses = (s, n) => { const d = deIso(s), dia = d.getDate(); d.setDate(1); d.setMonth(d.getMonth() + n);
+  d.setDate(Math.min(dia, new Date(d.getFullYear(), d.getMonth() + 1, 0).getDate())); return isoDe(d); };
+const diasEntre = (a, b) => Math.round((deIso(b) - deIso(a)) / 864e5);
+const mesesEntre = (a, b) => { const x = deIso(a), y = deIso(b);
+  return (y.getFullYear() - x.getFullYear()) * 12 + y.getMonth() - x.getMonth() - (y.getDate() < x.getDate() ? 1 : 0); };
+const MESES = ['jan', 'fev', 'mar', 'abr', 'mai', 'jun', 'jul', 'ago', 'set', 'out', 'nov', 'dez'];
+const dataCurta = s => { const d = deIso(s); return `${d.getDate() === 1 ? '1º' : d.getDate()} ${MESES[d.getMonth()]}${d.getFullYear() === new Date().getFullYear() ? '' : ' ' + d.getFullYear()}`; };
+const num = (v, c = 0) => Number(v).toLocaleString('pt-BR', { minimumFractionDigits: c, maximumFractionDigits: c });
+const reais = v => (v < 0 ? '−' : '') + 'R$ ' + num(Math.abs(v));
+const milReais = v => Math.abs(v) >= 1000 ? (v < 0 ? '−' : '') + 'R$ ' + num(Math.abs(v) / 1000, Math.abs(v) < 1e5 ? 1 : 0) + ' mil' : reais(v);
+const plural = (n, um, varios) => `${num(n)} ${n === 1 ? um : varios}`;
+function lerNumero(s) {
+  s = String(s).replace(/R\$|%|\s/g, '').replace('−', '-');
+  if (!s) return null;
+  if (s.includes(',')) {   // recusa o formato americano, 1,234.56, que viraria 1,23
+    if (!/^-?(\d{1,3}(\.\d{3})+|\d+)?,\d+$/.test(s)) return NaN;
+    s = s.replace(/\./g, '').replace(',', '.');
+  }
+  else if (/^-?\d{1,3}(\.\d{3})+$/.test(s)) s = s.replace(/\./g, '');
+  return /^-?\d*\.?\d+$/.test(s) ? Number(s) : NaN;
+}
+// Páginas do mesmo endereço github.io dividem o localStorage: outra poderia ler ou plantar valores nele. Por isso a
+// chave, o repositório e o rascunho ficam só na sessão da aba, e nunca são lidos do localStorage.
+const guarda = {
+  ler(k, fixo) { try { return (fixo ? localStorage : sessionStorage).getItem(k); } catch { return null; } },
+  por(k, v, fixo) { try { (fixo ? localStorage : sessionStorage).setItem(k, v); return true; } catch { return false; } },
+  tirar(k) { try { sessionStorage.removeItem(k); localStorage.removeItem(k); } catch { /* sem armazenamento */ } },
+};
+
+/* ---------------------------------------------------------------- estado */
+const embutido = $('#plano');
+const LOCAL = !!embutido;
+let P = null, A = vazio(), eu = guarda.ler('painel.quem', true) || '';
+let conexao = null, sha = null, sujo = false, enviando = false, relogio = 0, situacao = '';
+const abertos = new Set(), filtro = { texto: '', quem: '', sit: 'abertas' };
+
+function vazio() { return Object.fromEntries([['versao', 1], ...COLECOES.map(c => [c, {}])]); }
+// Cada campo guarda em `t` a hora em que mudou. Assim dois sócios podem mexer em campos diferentes do mesmo item.
+const horaDe = (x, k) => x.t?.[k] || x.em || '';
+const depois = (a, b, k) => { const x = horaDe(a, k), y = horaDe(b, k); return x > y || (x === y && JSON.stringify(a[k] ?? null) >= JSON.stringify(b[k] ?? null)); };
+function uneItem(a, b) {
+  const r = {}, hora = {}, ult = (a.em || '') >= (b.em || '') ? a : b;
+  for (const k of new Set([...Object.keys(a), ...Object.keys(b)])) {
+    if (k === 't' || k === 'em' || k === 'por') continue;
+    const x = !(k in b) || (k in a && depois(a, b, k)) ? a : b;
+    r[k] = x[k]; hora[k] = horaDe(x, k);
+  }
+  return { ...r, t: hora, em: ult.em, por: ult.por };
+}
+function junta(a, b) {
+  const r = vazio();
+  for (const c of COLECOES) for (const [id, x] of [...Object.entries(a?.[c] || {}), ...Object.entries(b?.[c] || {})])
+    if (x && typeof x === 'object') r[c][id] = uneItem(r[c][id] || {}, x);
+  return r;
+}
+// Campos que só fazem sentido juntos mudam juntos.
+const JUNTOS = { tarefas: ['s', 'res', 'feitoEm'], gastos: ['tipo', 'item', 'et', 'quem'] };
+const igual = (a, b) => JSON.stringify(a ?? '') === JSON.stringify(b ?? '');
+// Devolve o item só com o que mudou em relação ao que a pessoa via (base), ou null se nada mudou.
+function muda(col, ant, mudanca, base = ant, agora = Date.now()) {
+  const m = Object.fromEntries(Object.entries(mudanca).filter(([k, v]) => !igual(v, base[k])));
+  if (!Object.keys(m).length) return null;
+  if (JUNTOS[col]?.some(k => k in m)) for (const k of JUNTOS[col]) if (k in mudanca) m[k] = mudanca[k];
+  // Relógio atrasado não pode fazer a mudança nova parecer mais velha do que a que a pessoa acabou de ver.
+  const em = new Date(Math.max(agora, (Date.parse(ant.em) || 0) + 1)).toISOString();
+  return { ...ant, ...m, t: { ...ant.t, ...Object.fromEntries(Object.keys(m).map(k => [k, em])) }, em, por: eu };
+}
+function grava(col, id, mudanca, base) {
+  if (LOCAL) A = junta(A, leLocal());
+  const novo = muda(col, A[col][id] || {}, mudanca, base);
+  if (!novo) return;
+  A[col][id] = novo;
+  sujo = true;
+  guardaLocal();
+  if (!LOCAL) { clearTimeout(relogio); relogio = setTimeout(enviar, 1500); avisa('Salvando…'); }
+  else avisa('Salvo neste navegador');
+  setTimeout(desenha, 0);
+}
+const vivos = col => Object.entries(A[col]).filter(([, x]) => !x.apagado).map(([id, x]) => ({ id, ...x }));
+const novoId = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+const rascunho = () => `painel.pendente:${conexao.repo.toLowerCase()}`;
+function leLocal() { try { return JSON.parse(guarda.ler('painel.local', true) || 'null'); } catch { return null; } }
+function guardaLocal() {
+  const ok = guarda.por(LOCAL ? 'painel.local' : rascunho(), JSON.stringify(A), LOCAL);
+  if (!ok) recado('Este navegador não deixa guardar o andamento. Exporte antes de fechar.');
+}
+function avisa(s) { situacao = s; const el = $('#situacao'); if (el) el.textContent = s; }
+let relogioRecado = 0;
+function recado(s) { const el = $('#recado'); el.textContent = s; el.className = 'visivel'; clearTimeout(relogioRecado); relogioRecado = setTimeout(() => { el.className = ''; }, 5000); }
+
+/* ---------------------------------------------------------------- GitHub */
+const enderecoDe = arq => `${API}/repos/${conexao.repo}/contents/dados/${arq}`;
+const cab = extra => ({ Authorization: `Bearer ${conexao.chave}`, 'X-GitHub-Api-Version': '2022-11-28', Accept: 'application/vnd.github+json', ...extra });
+const deBase64 = s => new TextDecoder().decode(Uint8Array.from(atob(s.replace(/\s/g, '')), c => c.charCodeAt(0)));
+function paraBase64(s) { let r = ''; for (const b of new TextEncoder().encode(s)) r += String.fromCharCode(b); return btoa(r); }
+
+const erroChave = m => Object.assign(new Error(m), { chave: true });
+async function pede(url, op) {
+  let r; try { r = await fetch(url, op); } catch { throw new Error('Sem conexão com o GitHub.'); }
+  if (r.status === 401) throw erroChave('A chave não vale mais ou foi digitada errado. Cole de novo ou crie outra.');
+  // O limite de uso responde 429, ou 403 às vezes só com a mensagem, sem cabeçalho de espera.
+  if (r.status === 429 || (r.status === 403 && (r.headers.get('retry-after') || r.headers.get('x-ratelimit-remaining') === '0'
+    || /rate limit/i.test((await r.clone().json().catch(() => null))?.message || '')))) throw new Error('O GitHub pediu para esperar um pouco.');
+  return r;
+}
+// Chave vencida ou sem permissão no meio do uso: pede outra e mantém na aba o que ainda não subiu.
+function trocaChave(e) {
+  clearTimeout(relogio); conexao = null; guarda.tirar('painel.chave'); if ($('#caixa').open) $('#caixa').close();
+  entradaChave(e.message + (sujo ? ' O que você lançou está guardado nesta aba e sobe quando você entrar.' : ''));
+}
+
+async function lePlano() {
+  const r = await pede(enderecoDe('plano.json'), { headers: cab({ Accept: 'application/vnd.github.raw+json' }), cache: 'no-store' });
+  if (r.status === 403) throw new Error('O GitHub recusou a leitura. Na chave, Contents tem de estar em Read and write.');
+  if (r.status === 404) throw new Error('Repositório não encontrado, ou a chave não dá acesso a ele. Confira, na chave, a organização e o repositório marcado. Se estão certos, falta aprovar a chave ou liberar o acesso da sua conta: peça a quem administra a organização.');
+  if (!r.ok) throw new Error(`O GitHub respondeu ${r.status}.`);
+  return r.json();
+}
+async function baixa() {
+  const r = await pede(enderecoDe('andamento.json'), { headers: cab(), cache: 'no-store' });
+  if (r.status === 404) { sha = null; return; }
+  if (!r.ok) throw new Error(`O GitHub respondeu ${r.status}.`);
+  const j = await r.json();
+  // Lê antes de guardar o sha: com o sha de um arquivo que não se leu, o próximo envio passaria por cima dele.
+  let lido; try { lido = JSON.parse(deBase64(j.content)); } catch { throw new Error('O arquivo do andamento no GitHub está estragado. Volte à versão anterior dele.'); }
+  if (lido.versao > 1) throw new Error('Este andamento é de uma versão mais nova do painel. Recarregue a página.');
+  sha = j.sha;
+  A = junta(A, lido);
+}
+async function enviar() {
+  if (enviando) return;
+  enviando = true;
+  try {
+    for (let i = 0; i < 4 && sujo; i++) {
+      const texto = JSON.stringify(A, null, 1);
+      const r = await pede(enderecoDe('andamento.json'), { method: 'PUT', headers: cab({ 'Content-Type': 'application/json' }),
+        body: JSON.stringify({ message: `Andamento: ${pessoa(eu)?.nome || 'painel'}`, content: paraBase64(texto), ...(sha ? { sha } : {}) }) });
+      if (r.ok) {
+        sha = (await r.json()).content.sha;
+        if (JSON.stringify(A, null, 1) === texto) { sujo = false; guarda.tirar(rascunho()); }
+      } else if (r.status === 409 || r.status === 422) await baixa();
+      else if (r.status === 403 || r.status === 404) throw erroChave('O GitHub não deixou gravar. Na chave, Contents tem de estar em Read and write. Se já está, a sua conta precisa do papel Write no repositório: peça a quem administra a organização.');
+      else throw new Error(`O GitHub respondeu ${r.status}.`);
+    }
+    avisa(sujo ? 'Ainda não salvo' : 'Salvo');
+    if (sujo) { clearTimeout(relogio); relogio = setTimeout(enviar, 5000); }
+    desenha();
+  } catch (e) {
+    if (e.chave) return trocaChave(e);
+    avisa('Não salvo');
+    recado(`Não deu para salvar. ${e.message} As mudanças ficam nesta aba; nova tentativa em 1 minuto.`);
+    clearTimeout(relogio); relogio = setTimeout(enviar, 60000);
+  } finally { enviando = false; }
+}
+async function atualiza() {
+  if (LOCAL || !conexao || enviando || sujo || document.hidden) return;
+  try { await baixa(); desenha(); } catch (e) { if (e.chave) trocaChave(e); else avisa('Sem conexão'); }
+}
+
+/* ---------------------------------------------------------------- plano e calendário */
+const pessoa = id => P?.pessoas.find(p => p.id === id);
+const etapa = id => P.etapas.find(e => e.id === id);
+const SIT = [['fazer', 'A fazer'], ['andando', 'Em andamento'], ['parado', 'Parado'], ['feito', 'Concluído'], ['fora', 'Não se aplica']];
+const fechada = t => t.s === 'feito' || t.s === 'fora';
+
+function tarefa(id) {
+  const base = P.tarefas.find(t => t.id === id) || A.extras[id];
+  return base && une({ id, ...base });
+}
+function une(base) {
+  const x = A.tarefas[base.id] || {};
+  return { ...base, s: x.s || 'fazer', res: x.res, feitoEm: x.feitoEm, nota: x.nota, prova: x.prova, prazoNovo: x.prazo,
+    quem: x.quem?.length ? x.quem : base.quem, quemMudou: !!x.quem?.length };
+}
+const todas = () => [...P.tarefas, ...vivos('extras').map(x => ({ ...x, extra: true }))].map(une);
+
+function calendario() {
+  const r = {}; let ini = A.config.inicio?.v || null, passou = true, atual = null;
+  for (const e of P.etapas.filter(x => x.tipo === 'semanas')) {
+    const d = tarefa(e.decisao), dec = d.s === 'feito';
+    const fim = ini && maisDias(ini, e.dur * 7);
+    const estado = !passou ? 'futura' : dec ? (d.res === 'para' ? 'parou' : 'passou') : 'atual';
+    r[e.id] = { ini, fim, estado, real: dec ? d.feitoEm : null };
+    if (estado === 'atual' || estado === 'parou') { atual ??= e.id; passou = false; }
+    ini = (dec && d.feitoEm) || fim;
+  }
+  r.lancado = passou; r.lancamento = ini;
+  const mes = passou && ini ? mesesEntre(ini, hoje()) + 1 : null;
+  for (const e of P.etapas.filter(x => x.tipo === 'meses')) {
+    const est = !passou || mes == null || mes < e.de ? 'futura' : mes > e.ate ? 'passou' : 'atual';
+    r[e.id] = { ini: ini && maisMeses(ini, e.de - 1), fim: ini && maisMeses(ini, e.ate), estado: est };
+    if (est === 'atual') atual ??= e.id;
+  }
+  if (!atual) { atual = P.etapas.at(-1).id; r[atual].estado = 'atual'; }
+  r.atual = atual; r.mes = mes;
+  return r;
+}
+function prazo(t, cal) {
+  if (t.prazoNovo) return { data: t.prazoNovo, texto: dataCurta(t.prazoNovo) };
+  if (t.prazo) return { data: t.prazo, texto: dataCurta(t.prazo) };
+  if (t.data) return { data: t.data, texto: dataCurta(t.data) };
+  if (t.mes != null) { const d = cal.lancamento && maisMeses(cal.lancamento, t.mes); return { data: d, texto: `mês ${t.mes}${d ? ' · ' + dataCurta(d) : ''}` }; }
+  if (t.sem != null) { const i = cal[t.et].ini, d = i && maisDias(i, t.sem * 7); return { data: d, texto: d ? dataCurta(d) : t.sem ? `semana ${t.sem}` : 'na abertura' }; }
+  return { data: null, texto: 'sem prazo' };
+}
+const atrasada = (t, cal) => { const d = prazo(t, cal).data; return !fechada(t) && !!d && d < hoje() && cal[t.et].estado !== 'futura'; };
+const ordem = (t, cal) => prazo(t, cal).data || `9${String(P.etapas.findIndex(e => e.id === t.et)).padStart(2, '0')}${String(t.sem ?? t.mes ?? 99).padStart(3, '0')}`;
+
+/* ---------------------------------------------------------------- regras */
+const FALTA = Symbol('falta');
+function conta(x, v) {
+  if (x === true || typeof x === 'number') return x;
+  if (typeof x === 'string') { const y = v[x]; if (y == null || y === '') throw FALTA; return y; }
+  const [op, ...a] = x;
+  if (op === 'and' || op === 'or') {
+    let faltou = false;
+    for (const y of a) { try { if (!!conta(y, v) === (op === 'or')) return op === 'or'; } catch (e) { if (e !== FALTA) throw e; faltou = true; } }
+    if (faltou) throw FALTA;
+    return op === 'and';
+  }
+  if (op === '==') { const y = conta(a[0], v); return String(y) === String(a[1]); }
+  const n = a.map(y => Number(conta(y, v)));
+  switch (op) {
+    case '<': return n[0] < n[1]; case '<=': return n[0] <= n[1];
+    case '>': return n[0] > n[1]; case '>=': return n[0] >= n[1];
+    case '+': return n[0] + n[1]; case '-': return n[0] - n[1]; case '*': return n[0] * n[1];
+    case 'min': return Math.min(...n);
+    default: throw new Error(`operação desconhecida: ${op}`);
+  }
+}
+function valoresTeste(t) {
+  const v = {};
+  for (const c of t.campos) v[c.id] = A.medidas[`${t.id}.${c.id}`]?.v ?? c.padrao ?? null;
+  return v;
+}
+function julga(t, v = valoresTeste(t)) {
+  const linhas = t.linhas.map(l => {
+    try { for (const [cond, estado, msg] of l.regras) if (conta(cond, v)) return { ...l, estado, msg }; } catch (e) { if (e !== FALTA) throw e; }
+    return { ...l, estado: 'falta', msg: '' };
+  });
+  const tem = s => linhas.some(l => l.estado === s);
+  return { linhas, estado: tem('para') ? 'para' : tem('falta') ? 'falta' : tem('cinza') ? 'cinza' : 'segue' };
+}
+const VER = { segue: 'Segue', cinza: 'Zona cinzenta', para: 'Para', falta: 'Falta medir' };
+
+const soma = l => l.reduce((s, x) => s + x.valor, 0);
+const gastosDe = et => vivos('gastos').filter(g => g.tipo !== 'aporte' && g.et === et);
+const gastoDe = et => soma(gastosDe(et));
+const antes = () => P.etapas.filter(e => e.tipo === 'semanas');
+// Item sem lançamento entra pelo previsto: esquecer de lançar não pode esconder risco. Enquanto a etapa não é
+// decidida, um pagamento parcial também não apaga o resto do que o item ainda vai custar.
+function custoDe(e) {
+  const g = gastosDe(e.id), itens = P.custos.filter(c => c.et === e.id), decidida = tarefa(e.decisao).s === 'feito';
+  let total = soma(g.filter(x => !itens.some(c => c.id === x.item))), falta = 0;
+  for (const c of itens) {
+    const meus = g.filter(x => x.item === c.id), real = soma(meus);
+    if (!meus.length) falta++;
+    total += !meus.length ? c.valor : decidida ? real : Math.max(real, c.valor);
+  }
+  return { nome: e.nome, total, falta };
+}
+const preReal = () => antes().reduce((s, e) => s + custoDe(e).total, 0);
+function serie(meses = A.meses, pre = preReal()) {
+  const r = []; let caixa = 0;
+  for (const k of Object.keys(meses).map(Number).sort((a, b) => a - b)) {
+    const x = meses[k];
+    if (!x || x.apagado || P.camposMes.every(c => x[c.id] == null)) continue;
+    const m = { mes: k, ...Object.fromEntries(P.camposMes.map(c => [c.id, x[c.id] ?? c.padrao ?? null])) };
+    if (m.receita != null && m.variaveis != null && m.fixos != null) { m.resultado = m.receita - m.variaveis - m.fixos; caixa += m.resultado; }
+    m.caixa = caixa; m.perda = pre - caixa + P.dinheiro.encerra;
+    r.push(m);
+  }
+  return r;
+}
+function avaliaRegras(s = serie()) {
+  const r = {}, ve = (x, m) => { try { return conta(x, m); } catch (e) { if (e === FALTA) return null; throw e; } };
+  for (const g of P.regras) {
+    let e = { estado: 'espera', texto: 'aguardando os números' };
+    const ultimo = s.at(-1)?.mes ?? 0;
+    if (g.tipo === 'sempre') {
+      const pior = s.find(m => ve(g.se, m)), semMes = s.length ? 0 : posicaoDinheiro(calendario()).perda;
+      if (pior) e = { estado: 'disparou', mes: pior.mes, texto: `disparou no mês ${pior.mes}` };
+      else if (s.length) e = { estado: 'ok', texto: `maior perda até aqui: ${reais(Math.max(...s.map(m => m.perda)))}` };
+      else if (ve(g.se, { perda: semMes })) e = { estado: 'disparou', texto: `a perda se parar hoje já é de ${reais(semMes)}` };
+    } else if (g.tipo === 'marco') {
+      const m = s.find(x => x.mes === g.mes), y = m && ve(g.se, m);
+      if (m) e = y === null ? { estado: 'espera', texto: `faltam números do mês ${g.mes}` } : y ? { estado: 'disparou', mes: g.mes, texto: 'disparou' } : { estado: 'ok', texto: 'passou' };
+      else e.texto = `confere no mês ${g.mes}`;
+    } else if (g.tipo === 'media') {
+      const x = s.filter(m => m.mes >= g.de && m.mes <= g.mes && m[g.campo] != null);
+      const media = x.length ? x.reduce((a, m) => a + m[g.campo], 0) / x.length : null;
+      if (ultimo >= g.mes && media != null) e = media < g.min ? { estado: 'disparou', mes: g.mes, texto: `média de ${num(media, 1)}` } : { estado: 'ok', texto: `média de ${num(media, 1)}` };
+      else e.texto = media == null ? `confere no mês ${g.mes}` : `média até aqui: ${num(media, 1)}`;
+    } else {
+      const inicio = Math.max(g.desde, g.depois ? (r[g.depois]?.mes ?? Infinity) + 1 : 0);
+      let k = 0, ant = null, foi = null;
+      for (const m of s) {
+        if (m.mes < inicio) continue;
+        k = ve(g.se, m) ? (ant === m.mes - 1 && k ? k + 1 : 1) : 0; ant = m.mes;
+        if (k >= g.n && (!g.e || ve(g.e, m)) && (!g.ate || m.mes <= g.ate) && m.mes >= (g.valeDe || 0)) { foi = m.mes; break; }
+      }
+      if (foi) e = { estado: 'liberou', mes: foi, texto: `batido no mês ${foi}` };
+      else if (g.ate && ultimo >= g.ate) e = { estado: 'disparou', texto: `não bateu até o mês ${g.ate}` };
+      else if (g.prazo && ultimo >= g.prazo) e = { estado: 'disparou', texto: `não está batido no mês ${ultimo}` };
+      else if (g.depois && r[g.depois]?.mes == null) e.texto = `só depois de: ${P.regras.find(x => x.id === g.depois).nome.toLowerCase()}`;
+      else if (ultimo < inicio) e.texto = `conta a partir do mês ${inicio}`;
+      else e.texto = k < g.n ? `${k} de ${g.n} meses seguidos` : g.valeDe ? `passa há ${k} meses; tem de seguir assim até o mês ${g.valeDe}` : 'meses seguidos cumpridos; falta a carteira';
+    }
+    r[g.id] = e;
+  }
+  return r;
+}
+function quotas(m) { const q = P.quotas; return m == null || m < q.carencia ? 0 : m >= q.final ? 100 : Math.min(q.limite, q.inicial + q.mensal * (m - q.carencia)); }
+
+/* ---------------------------------------------------------------- pedaços da tela */
+const selo = (classe, texto) => h('span', { class: `selo ${classe}` }, texto);
+const barra = (v, max, classe = '') => h('span', { class: `barra ${classe}` }, h('i', { est: { width: `${Math.max(0, Math.min(100, max ? v / max * 100 : 0))}%` } }));
+const nomes = ids => ids.length === P.pessoas.filter(p => p.socio).length && ids.every(i => pessoa(i)?.socio) ? 'Todos os sócios' : ids.map(i => pessoa(i)?.curto || i).join(', ');
+const campo = (rot, ctl, ajuda) => h('label', { class: 'campo' }, h('span', {}, rot), ajuda && h('small', {}, ajuda), ctl);
+
+function linhaTarefa(t, cal, curta) {
+  const p = prazo(t, cal), tarde = atrasada(t, cal);
+  return h('li', { class: `tarefa s-${t.s}${t.decide ? ' decide' : ''}` },
+    t.decide
+      ? h('button', { class: 'marca', type: 'button', 'aria-label': `Registrar a decisão: ${t.titulo}`, onclick: () => abreTarefa(t.id) }, h('span', {}))
+      : h('button', { class: 'marca', type: 'button', role: 'checkbox', 'aria-checked': String(t.s === 'feito'), 'aria-label': `Concluir: ${t.titulo}`,
+        onclick: () => grava('tarefas', t.id, t.s === 'feito' ? { s: 'fazer', feitoEm: null } : { s: 'feito', feitoEm: hoje() }) }, h('span', {})),
+    h('div', { class: 'corpo' },
+      h('button', { class: 'nome', type: 'button', onclick: () => abreTarefa(t.id) }, t.titulo),
+      !curta && t.como && h('p', {}, t.como),
+      h('p', { class: 'meta' },
+        t.s !== 'fazer' && t.s !== 'feito' && selo(t.s, SIT.find(x => x[0] === t.s)[1]),
+        t.decide && t.s === 'feito' && selo(t.res === 'para' ? 'para' : 'segue', t.res === 'para' ? 'Parou' : 'Segue'),
+        t.trava && selo('trava', 'Condição para seguir'),
+        h('span', {}, nomes(t.quem)),
+        !curta && t.fonte && h('span', {}, fonteDe(t.fonte)),
+        t.nota && h('span', { class: 'nota' }, t.nota),
+        t.prova && /^https:\/\//.test(t.prova) && h('a', { href: t.prova, target: '_blank', rel: 'noopener noreferrer' }, 'prova'))),
+    h('p', { class: `prazo${tarde ? ' tarde' : ''}` },
+      t.s === 'feito' && t.feitoEm ? `feito em ${dataCurta(t.feitoEm)}` : p.texto,
+      tarde && h('small', {}, plural(diasEntre(p.data, hoje()), 'dia de atraso', 'dias de atraso')),
+      !tarde && !fechada(t) && t.sug && !t.prazoNovo && h('small', {}, 'prazo sugerido')));
+}
+
+function condicoes(et, cal) {
+  const e = etapa(et), itens = todas().filter(t => t.et === et && t.trava).map(t => {
+    const j = t.teste && julga(P.testes.find(x => x.id === t.teste)).estado;
+    return { nome: t.titulo, estado: j === 'para' ? 'para' : t.s === 'feito' ? (j && j !== 'segue' ? j : 'segue') : t.s === 'parado' ? 'parado' : 'aberta', abre: () => abreTarefa(t.id) };
+  });
+  const corte = e.decisao && tarefa(e.decisao).teste;
+  if (corte) { const t = P.testes.find(x => x.id === corte); itens.push({ nome: t.nome, estado: julga(t).estado, abre: () => vai('testes') }); }
+  return itens;
+}
+const NOMECOND = { segue: 'Cumprida', aberta: 'Aberta', parado: 'Parada', para: 'Parou', cinza: 'Zona cinzenta', falta: 'Falta medir' };
+
+function trilho(cal) {
+  const ts = todas();
+  return h('div', { class: 'trilho' },
+    antes().map(e => {
+      const c = cal[e.id], meus = ts.filter(t => t.et === e.id && t.s !== 'fora'), feitos = meus.filter(t => t.s === 'feito').length;
+      return h('button', { class: `trecho ${c.estado}`, type: 'button', est: { 'flex-grow': Math.max(e.dur, 7) }, onclick: () => { abertos.add(e.id); vai('etapas', e.id); } },
+        h('strong', {}, e.nome),
+        h('span', {}, e.dur ? `${e.dur} semanas` : 'decisão'),
+        h('span', { class: 'feitos' }, `${feitos} de ${meus.length}`),
+        barra(feitos, meus.length),
+        h('span', { class: 'quando' }, c.estado === 'passou' ? `decidido em ${dataCurta(c.real)}` : c.estado === 'parou' ? 'parou aqui' : c.fim ? `até ${dataCurta(c.fim)}` : milReais(e.caixa)));
+    }));
+}
+function trilhoMeses(cal) {
+  return h('ol', { class: 'meses' }, P.marcos.map(m => {
+    const foi = cal.mes != null && cal.mes > m.mes;
+    return h('li', { class: foi ? 'foi' : '' }, h('b', {}, `Mês ${m.mes}`), h('span', {}, m.nome), cal.lancamento && h('small', {}, dataCurta(maisMeses(cal.lancamento, m.mes))));
+  }));
+}
+
+function mudancas(n) {
+  const r = [];
+  const diz = {
+    tarefas: (id, x) => { const t = tarefa(id); return t && `${t.titulo}: ${(SIT.find(s => s[0] === (x.s || 'fazer')) || ['', ''])[1].toLowerCase()}`; },
+    extras: (id, x) => `Tarefa ${x.apagado ? 'apagada' : 'criada'}: ${x.titulo}`,
+    medidas: id => { const [a, b] = id.split('.'), t = P.testes.find(x => x.id === a), c = t?.campos.find(x => x.id === b); return c && `${t.nome}: ${c.rot.toLowerCase()}`; },
+    tecnicos: (id, x) => `Teste técnico ${id.toUpperCase()}: ${{ ok: 'respondido', falhou: 'deu errado' }[x.s] || 'a fazer'}`,
+    gastos: (id, x) => `${x.apagado ? 'Lançamento apagado' : x.tipo === 'aporte' ? 'Aporte' : 'Gasto'}: ${reais(x.valor)}${x.desc ? ', ' + x.desc : ''}`,
+    meses: id => `Números do mês ${id}`,
+    riscos: id => { const k = P.riscos.find(x => x.id === id); return k && `Risco: ${k.nome}`; },
+    horas: id => `Horas de ${rotMes(id)}`,
+    diario: (id, x) => `Decisão ${x.apagado ? 'apagada' : 'anotada'}: ${x.texto}`,
+    config: id => id === 'inicio' ? 'Data de início do plano' : null,
+  };
+  for (const c of COLECOES) for (const [id, x] of Object.entries(A[c])) { const s = x.em && diz[c](id, x); if (s) r.push({ em: x.em, por: x.por, s }); }
+  return r.sort((a, b) => a.em < b.em ? 1 : -1).slice(0, n);
+}
+const listaMudancas = n => { const m = mudancas(n); return m.length
+  ? h('ul', { class: 'mudancas' }, m.map(x => h('li', {}, h('span', {}, x.s), h('small', {}, `${pessoa(x.por)?.curto || 'Sem nome'}, ${dataCurta(isoDe(new Date(x.em)))}`))))
+  : h('p', { class: 'vazio' }, 'Nada registrado ainda.'); };
+
+function posicaoDinheiro(cal) {
+  const s = serie(), u = s.at(-1), abriu = tarefa(P.dinheiro.baixaSe)?.s === 'feito';
+  // Antes do primeiro mês, só a etapa que já passou entra pelo previsto; nas outras, o que não foi pago não se perde.
+  const partes = antes().map(e => u || cal[e.id].estado === 'passou' ? custoDe(e) : { total: gastoDe(e.id) }), falta = partes.filter(x => x.falta);
+  if (u) return { perda: u.perda, rot: `Perda se encerrar no mês ${u.mes}`, falta };
+  return { perda: partes.reduce((a, x) => a + x.total, 0) + (abriu ? P.dinheiro.baixa : 0), rot: abriu ? 'Perda se parar hoje, com o encerramento da empresa' : 'Perda se parar hoje', falta, hoje: true };
+}
+function medidorTeto(cal) {
+  const d = posicaoDinheiro(cal), T = P.dinheiro.teto; let ac = 0;
+  return h('div', { class: 'teto' },
+    h('p', { class: 'grande' }, reais(d.perda), h('small', {}, d.rot)),
+    h('div', { class: 'escala' }, h('i', { class: d.perda >= T ? 'estourou' : '', est: { width: `${Math.max(0, Math.min(100, d.perda / T * 100))}%` } }),
+      antes().filter(e => e.caixa).map(e => { ac += e.caixa; return h('b', { est: { left: `${ac / T * 100}%` }, title: `Previsto até ${e.nome}: ${reais(ac)}` }); })),
+    h('p', { class: 'legenda' }, h('span', {}, d.falta.length ? `Sem lançamento, contado pelo previsto: ${d.falta.map(x => `${x.nome} (${plural(x.falta, 'item', 'itens')})`).join(', ')}.`
+      : `${d.hoje ? 'Conta só o que foi lançado. ' : ''}Cada traço marca o previsto ao fim de uma etapa.`), h('span', {}, `Teto: ${reais(T)}`)));
+}
+
+/* ---------------------------------------------------------------- telas */
+const TELAS = [['agora', 'Agora'], ['etapas', 'Etapas'], ['testes', 'Testes'], ['dinheiro', 'Dinheiro'], ['operacao', 'Operação'], ['riscos', 'Riscos'], ['socios', 'Sócios'], ['diario', 'Diário']];
+const rotMes = s => { const [a, m] = s.split('-'); return `${MESES[m - 1]} ${a}`; };
+
+function telaAgora(cal) {
+  const e = etapa(cal.atual), c = cal[e.id], ts = todas(), minhas = ts.filter(t => !fechada(t) && !t.decide && (t.et === e.id || atrasada(t, cal)));
+  const lista = minhas.sort((a, b) => ordem(a, cal) < ordem(b, cal) ? -1 : 1), tarde = ts.filter(t => atrasada(t, cal));
+  const cond = condicoes(e.id, cal), ok = cond.filter(x => x.estado === 'segue').length;
+  const sem = c.ini && Math.floor(diasEntre(c.ini, hoje()) / 7) + 1;
+  let titulo = e.nome, frase;
+  if (c.estado === 'parou') { titulo = `Parou em ${e.nome}`; frase = 'A decisão registrada foi parar. O histórico fica no Diário.'; }
+  else if (!c.ini) frase = 'Falta a data de início. Com ela, o painel calcula o prazo de cada tarefa.';
+  else if (diasEntre(hoje(), c.ini) > 0) frase = `Começa em ${dataCurta(c.ini)}, daqui a ${plural(diasEntre(hoje(), c.ini), 'dia', 'dias')}.`;
+  else if (e.tipo === 'meses') { titulo = `Mês ${cal.mes} de operação`; frase = e.objetivo; }
+  else { titulo = `${e.nome}, semana ${sem}${e.dur ? ` de ${e.dur}` : ''}`; frase = sem > e.dur ? `O prazo da decisão passou em ${dataCurta(c.fim)}.` : `Decisão até ${dataCurta(c.fim)}: ${plural(cond.length - ok, 'condição em aberto', 'condições em aberto')}.`; }
+  return [
+    h('section', { class: 'faixa heroi' }, h('div', { class: 'miolo' },
+      h('div', { class: 'abertura' }, h('div', {}, h('h1', {}, titulo), h('p', {}, frase)),
+        !A.config.inicio?.v ? h('button', { class: 'cheio', type: 'button', onclick: abreInicio }, 'Definir a data de início')
+          : tarde.length ? h('button', { class: 'alerta', type: 'button', onclick: () => { filtro.sit = 'atrasadas'; filtro.texto = filtro.quem = ''; vai('etapas'); } }, plural(tarde.length, 'tarefa atrasada', 'tarefas atrasadas')) : null),
+      trilho(cal), h('h2', { class: 'depois' }, 'Depois do lançamento'), trilhoMeses(cal))),
+    h('div', { class: 'miolo colunas' },
+      h('section', { class: 'larga' }, h('h2', {}, 'Próximas tarefas'),
+        lista.length ? h('ul', { class: 'tarefas' }, lista.slice(0, 9).map(t => linhaTarefa(t, cal, true))) : h('p', { class: 'vazio' }, 'Nenhuma tarefa aberta nesta etapa. Falta registrar a decisão.'),
+        lista.length > 9 && h('button', { class: 'texto', type: 'button', onclick: () => { filtro.sit = 'abertas'; filtro.texto = filtro.quem = ''; abertos.add(e.id); vai('etapas', e.id); } }, `Ver as ${lista.length} tarefas abertas`)),
+      h('div', { class: 'lado' },
+        h('section', {}, h('h2', {}, e.decisao ? `Para passar: ${ok} de ${cond.length}` : 'Regras da operação'),
+          e.decisao ? [h('ul', { class: 'conds' }, cond.map(x => h('li', { class: x.estado }, h('button', { type: 'button', onclick: x.abre }, x.nome), h('span', {}, NOMECOND[x.estado])))),
+            h('button', { class: 'cheio', type: 'button', onclick: () => abreTarefa(e.decisao) }, 'Registrar a decisão')]
+            : listaRegras(true)),
+        h('section', {}, h('h2', {}, 'Dinheiro dos sócios em risco'), medidorTeto(cal)),
+        h('section', {}, h('h2', {}, 'Últimas mudanças'), listaMudancas(5)))),
+  ];
+}
+
+function telaEtapas(cal) {
+  const passa = t => (!filtro.texto || `${t.titulo} ${t.como || ''} ${t.nota || ''}`.toLowerCase().includes(filtro.texto.toLowerCase()))
+    && (!filtro.quem || t.quem.includes(filtro.quem))
+    && ({ todas: true, abertas: !fechada(t), atrasadas: atrasada(t, cal), travas: !!t.trava || !!t.decide, feitas: fechada(t) })[filtro.sit];
+  const ts = todas(), usado = filtro.texto || filtro.quem || filtro.sit !== 'abertas';
+  const etapas = P.etapas.map(e => {
+    const c = cal[e.id], meus = ts.filter(t => t.et === e.id), vis = meus.filter(passa), valem = meus.filter(t => t.s !== 'fora'), feitos = valem.filter(t => t.s === 'feito').length;
+    if (usado && !vis.length) return null;
+    const grupos = [...new Set(vis.map(t => t.grupo || 'Outras'))];
+    const aberta = usado || abertos.has(e.id) || (c.estado === 'atual' && !abertos.has('-' + e.id));
+    return h('details', { class: `etapa ${c.estado}`, id: `et-${e.id}`, open: aberta, ontoggle: ev => {
+      if (usado) return; if (ev.target.open) { abertos.add(e.id); abertos.delete('-' + e.id); } else { abertos.delete(e.id); abertos.add('-' + e.id); } } },
+      h('summary', {}, h('h2', {}, e.nome), selo(c.estado, { atual: 'Agora', passou: 'Passou', parou: 'Parou', futura: 'Depois' }[c.estado]),
+        h('span', {}, e.tipo === 'semanas' && e.dur ? `${e.dur} semanas` : ''), h('span', {}, c.ini ? `${dataCurta(c.ini)} a ${dataCurta(c.fim)}` : ''),
+        h('span', { class: 'conta' }, `${feitos} de ${valem.length}`, barra(feitos, valem.length))),
+      h('div', { class: 'sobre' }, h('p', {}, e.objetivo), e.aviso && h('p', { class: 'aviso' }, e.aviso),
+        h('div', {}, h('h3', {}, 'O que faz parar'), h('ul', {}, e.para.map(x => h('li', {}, x)))),
+        e.caixa ? h('div', {}, h('h3', {}, 'Caixa'), h('p', {}, `${reais(e.caixa)} previstos, ${reais(gastoDe(e.id))} gastos`)) : null),
+      grupos.map(g => h('section', { class: 'grupo' }, h('h3', {}, g), h('ul', { class: 'tarefas' }, vis.filter(t => (t.grupo || 'Outras') === g).map(t => linhaTarefa(t, cal))))),
+      !vis.length && h('p', { class: 'vazio' }, 'Tudo concluído nesta etapa.'),
+      h('button', { class: 'texto', type: 'button', onclick: () => abreNova(e.id) }, 'Acrescentar uma tarefa'));
+  });
+  return h('div', { class: 'miolo' }, h('h1', {}, 'Etapas e tarefas'),
+    h('div', { class: 'filtros' },
+      h('input', { id: 'f-texto', type: 'search', placeholder: 'Procurar tarefa', 'aria-label': 'Procurar tarefa', valor: filtro.texto, oninput: ev => { filtro.texto = ev.target.value; desenha(); } }),
+      h('select', { id: 'f-quem', 'aria-label': 'Responsável', onchange: ev => { filtro.quem = ev.target.value; desenha(); } }, opcoes([['', 'Quem: todos'], ...P.pessoas.map(p => [p.id, p.nome])], filtro.quem)),
+      h('select', { id: 'f-sit', 'aria-label': 'Situação', onchange: ev => { filtro.sit = ev.target.value; desenha(); } }, opcoes([['abertas', 'Abertas'], ['atrasadas', 'Atrasadas'], ['travas', 'Condições e decisões'], ['feitas', 'Concluídas'], ['todas', 'Todas']], filtro.sit))),
+    etapas.some(Boolean) ? etapas : h('p', { class: 'vazio' }, 'Nenhuma tarefa com esse filtro.'));
+}
+
+const SIMNAO = [['', 'Sem resposta'], ['sim', 'Sim'], ['nao', 'Não']];
+const mostra = v => v == null ? '' : num(v, Number.isInteger(v) ? 0 : 2);
+function entrada(id, tipo, valor, ao, ops) {
+  const muda = ev => {
+    if (trocando) return;
+    if (tipo === 'sn' || tipo === 'op') return ao(ev.target.value === '' ? null : tipo === 'op' ? Number(ev.target.value) : ev.target.value);
+    const n = lerNumero(ev.target.value);
+    if (Number.isNaN(n)) { ev.target.setCustomValidity('Use só números, como 1.234,50.'); ev.target.reportValidity(); return; }
+    ev.target.setCustomValidity(''); delete ev.target.dataset.digitado; ao(n);
+  };
+  if (tipo === 'sn') return h('select', { id, onchange: muda }, opcoes(SIMNAO, valor));
+  if (tipo === 'op') return h('select', { id, onchange: muda }, opcoes(ops, valor));
+  return h('span', { class: `num ${tipo}` }, h('input', { id, type: 'text', inputmode: 'decimal', autocomplete: 'off', valor: mostra(valor), onchange: muda, oninput: ev => { ev.target.dataset.digitado = '1'; } }));
+}
+function telaTestes() {
+  const cartao = t => {
+    const j = julga(t), v = valoresTeste(t);
+    return h('section', { class: `teste${t.destaque ? ' destaque' : ''}`, id: `teste-${t.id}` },
+      h('header', {}, h('h2', {}, t.nome), selo(j.estado, VER[j.estado])),
+      h('p', { class: 'quando' }, t.quando), h('p', {}, t.oque),
+      h('div', { class: 'medir' },
+        h('div', { class: 'campos' }, t.campos.map(c => campo(c.rot, entrada(`${t.id}-${c.id}`, c.tipo, v[c.id], x => grava('medidas', `${t.id}.${c.id}`, { v: x }), c.op), c.ajuda))),
+        h('div', { class: 'veredito' }, h('ul', {}, j.linhas.map(l => h('li', { class: l.estado }, h('strong', {}, l.nome), h('span', {}, l.msg || l.meta), h('em', {}, VER[l.estado])))),
+          j.estado !== 'falta' && h('p', { class: `sai ${j.estado}` }, t.saida[j.estado]))));
+  };
+  return h('div', { class: 'miolo' }, h('h1', {}, 'Testes e critérios de parada'),
+    h('p', { class: 'intro' }, 'Digite o que foi medido; o painel aplica a regra escrita antes. As regras não mudam depois de ver os dados, e teste sem medida no fim do prazo conta como reprovado.'),
+    P.testes.map(cartao),
+    h('section', { class: 'teste' }, h('header', {}, h('h2', {}, 'Testes técnicos')),
+      h('ul', { class: 'tecnicos' }, P.tecnicos.map(t => { const x = A.tecnicos[t.id] || {}; return h('li', { class: x.s || '' }, h('b', {}, t.cod),
+        h('div', {}, h('strong', {}, t.nome), h('span', {}, `${etapa(t.et).nome}. Se der errado: ${t.senao}.`), x.nota && h('em', {}, x.nota)),
+        h('select', { id: `tec-${t.id}`, 'aria-label': `Situação do teste ${t.cod}`, onchange: ev => grava('tecnicos', t.id, { s: ev.target.value }) }, opcoes([['', 'A fazer'], ['andando', 'Em teste'], ['ok', 'Respondido'], ['falhou', 'Deu errado']], x.s)),
+        h('button', { class: 'texto', type: 'button', onclick: () => abreNota(`Teste ${t.cod}`, x.nota, nota => grava('tecnicos', t.id, { nota }, { nota: x.nota })) }, x.nota ? 'Mudar anotação' : 'Anotar')); }))));
+}
+
+function telaDinheiro(cal) {
+  const g = vivos('gastos').sort((a, b) => a.data < b.data ? 1 : -1), soc = P.pessoas.filter(p => p.socio), ap = id => g.filter(x => x.tipo === 'aporte' && x.quem === id).reduce((s, x) => s + x.valor, 0);
+  let ac = 0, acr = 0;
+  const totAp = soc.reduce((s, p) => s + ap(p.id), 0);
+  return h('div', { class: 'miolo' }, h('div', { class: 'titulo' }, h('h1', {}, 'Dinheiro'), h('button', { class: 'cheio', type: 'button', onclick: () => abreGasto() }, 'Lançar gasto ou aporte')),
+    h('section', { class: 'bloco' }, h('h2', {}, 'Quanto os sócios perdem se parar'), medidorTeto(cal)),
+    h('section', { class: 'bloco' }, h('h2', {}, 'Previsto e gasto por etapa'),
+      h('div', { class: 'rolo' }, h('table', {}, h('thead', {}, h('tr', {}, ['Item', 'Previsto', 'Gasto', 'Diferença'].map(x => h('th', {}, x)))),
+        antes().map(e => { const itens = P.custos.filter(c => c.et === e.id), meus = gastosDe(e.id), prev = soma(itens), fora = meus.filter(x => !itens.some(c => c.id === x.item)), tem = l => l.length ? soma(l) : null;
+          ac += prev; acr += soma(meus);
+          const lin = (n, p, r, cl) => h('tr', { class: cl }, h('th', { scope: 'row' }, n), h('td', {}, p == null ? '' : reais(p)), h('td', {}, r == null ? '' : reais(r)), h('td', { class: p != null && r > p ? 'acima' : '' }, r != null && p != null ? reais(r - p) : ''));
+          return h('tbody', {}, lin(e.nome, prev, tem(meus), 'etapa'), itens.map(c => lin(c.nome, c.valor, tem(meus.filter(x => x.item === c.id)))), fora.length ? lin('Fora do previsto', null, soma(fora)) : null, lin('Acumulado até aqui', ac, acr && (meus.length || cal[e.id].estado !== 'futura') ? acr : null, 'soma')); })))),
+    h('section', { class: 'bloco' }, h('h2', {}, 'Aportes dos sócios'),
+      h('p', {}, `O plano pede ${reais(P.dinheiro.aporte)} em dinheiro, em partes iguais e por chamada. Já entraram ${reais(totAp)}.`),
+      h('ul', { class: 'aportes' }, soc.map(p => h('li', {}, h('span', {}, p.nome), barra(ap(p.id), P.dinheiro.aporte / soc.length), h('b', {}, reais(ap(p.id))))))),
+    h('section', { class: 'bloco' }, h('h2', {}, 'Lançamentos'), g.length
+      ? h('ul', { class: 'lanc' }, g.map(x => h('li', {}, h('span', {}, dataCurta(x.data)), h('span', {}, x.tipo === 'aporte' ? `Aporte de ${pessoa(x.quem)?.nome}` : `${P.custos.find(c => c.id === x.item)?.nome || 'Fora do previsto'}, ${etapa(x.et)?.nome}`, x.desc && h('small', {}, x.desc)), h('b', {}, reais(x.valor)), h('button', { class: 'texto', type: 'button', onclick: () => abreGasto(x) }, 'Mudar'))))
+      : h('p', { class: 'vazio' }, 'Nenhum lançamento. Comece pelo primeiro gasto da etapa atual.')));
+}
+
+function grafico(rot, series, fmt) {
+  const caixa = h('figure', { class: 'grafico' }, h('figcaption', {}, rot));
+  requestAnimationFrame(() => {
+    const L = Math.max(280, caixa.clientWidth), T = 260, m = { e: 58, d: 92, c: 12, b: 28 }, n = Math.max(...series.map(s => s.v.length ? s.v.at(-1)[0] : 1), 12);
+    const ys = series.flatMap(s => s.v.map(p => p[1])).concat(0), lo = Math.min(...ys), hi = Math.max(...ys) || 1, x = i => m.e + (L - m.e - m.d) * (i - 1) / (n - 1), y = v => m.c + (T - m.c - m.b) * (1 - (v - lo) / (hi - lo));
+    const passo = 10 ** Math.floor(Math.log10((hi - lo) / 3)), k = [1, 2, 5, 10].find(q => (hi - lo) / (passo * q) <= 5) * passo, s = h('svg:svg', { width: L, height: T, role: 'img', 'aria-label': rot });
+    for (let v = Math.ceil(lo / k) * k; v <= hi + 1e-9; v += k) s.append(h('svg:line', { x1: m.e, x2: L - m.d, y1: y(v), y2: y(v), class: Math.abs(v) < 1e-9 ? 'zero' : 'grade' }), h('svg:text', { x: m.e - 8, y: y(v) + 4, 'text-anchor': 'end' }, fmt(v)));
+    for (let i = 6; i <= n; i += L < 520 ? 12 : 6) s.append(h('svg:text', { x: x(i), y: T - 8, 'text-anchor': 'middle' }, `mês ${i}`));
+    const fins = [];
+    for (const q of series.filter(z => z.v.length)) {
+      s.append(h('svg:path', { d: q.v.map((p, i) => `${i ? 'L' : 'M'}${x(p[0]).toFixed(1)} ${y(p[1]).toFixed(1)}`).join(''), class: `linha ${q.c}` }));
+      const [a, b] = q.v.at(-1); s.append(h('svg:circle', { cx: x(a), cy: y(b), r: q.c === 'real' ? 5 : 3, class: q.c })); fins.push({ q, x: x(a), y: y(b) - (q.c === 'real' && a < n ? 18 : 0), fim: q.c === 'real' && a > 3 && a < n });
+    }
+    fins.sort((a, b) => a.y - b.y); fins.forEach((f, i) => { if (i && Math.abs(f.x - fins[i - 1].x) < 80) f.y = Math.max(f.y, fins[i - 1].y + 15); });
+    for (const f of fins) s.append(h('svg:text', { x: f.fim ? f.x + 4 : f.x + 9, y: f.y + 4, 'text-anchor': f.fim ? 'end' : 'start', class: `rot ${f.q.c}` }, f.q.n));
+    caixa.append(s);
+  });
+  return caixa;
+}
+const ESTREGRA = { espera: 'Em espera', ok: 'Sem disparo', disparou: 'Disparou', liberou: 'Liberado' };
+function listaRegras(curta) {
+  const e = avaliaRegras();
+  return h('ul', { class: `regras${curta ? ' curta' : ''}` }, P.regras.map(g => h('li', { class: e[g.id].estado }, h('div', {}, h('strong', {}, g.nome), !curta && h('span', {}, `${g.condicao}.`), !curta && h('span', { class: 'efeito' }, g.efeito)),
+    h('div', { class: 'est' }, selo(e[g.id].estado, ESTREGRA[e[g.id].estado]), h('small', {}, e[g.id].texto)))));
+}
+function telaOperacao(cal) {
+  const s = serie(), R = P.rampa, pares = v => v.map((x, i) => [i + 1, x]), real = k => s.filter(m => m[k] != null).map(m => [m.mes, m[k]]);
+  const furo = s.findIndex((m, i) => m.mes !== i + 1) + 1, prox = furo || s.length + 1;
+  return h('div', { class: 'miolo' }, h('div', { class: 'titulo' }, h('h1', {}, 'Operação, mês a mês'), h('button', { class: 'cheio', type: 'button', onclick: () => abreMes(prox) }, `Lançar o mês ${prox}`)),
+    !cal.lancado && h('p', { class: 'intro' }, 'Começa a valer depois do lançamento comercial. Até lá, os gráficos mostram o que o plano espera.'),
+    furo ? h('p', { class: 'aviso' }, `Falta o mês ${furo} na série: o caixa acumulado e os gatilhos podem sair errados.`) : null,
+    h('div', { class: 'graficos' },
+      grafico('Clientes ativos', [{ n: 'otimista', c: 'otim', v: pares(R.otim.ativos) }, { n: 'base', c: 'base', v: pares(R.base.ativos) }, { n: 'pessimista', c: 'pess', v: pares(R.pess.ativos) }, { n: 'medido', c: 'real', v: real('ativos') }], v => num(v)),
+      grafico('Caixa acumulado da operação', [{ n: 'otimista', c: 'otim', v: pares(R.otim.caixa) }, { n: 'base', c: 'base', v: pares(R.base.caixa) }, { n: 'pessimista', c: 'pess', v: pares(R.pess.caixa) }, { n: 'medido', c: 'real', v: s.filter(m => m.resultado != null).map(m => [m.mes, m.caixa]) }], v => v ? `${num(v / 1000)} mil` : '0')),
+    h('section', { class: 'bloco' }, h('h2', {}, 'Regras que mudam a estrutura ou param o plano'), listaRegras()),
+    h('section', { class: 'bloco' }, h('h2', {}, 'Medido contra o plano base'), s.length ? h('div', { class: 'rolo' }, h('table', {}, h('thead', {}, h('tr', {}, ['Mês', 'Novos', 'Ativos', 'Plano', 'Receita', 'Plano', 'Resultado', 'Caixa', 'Perda se encerrar', ''].map(x => h('th', {}, x)))),
+      h('tbody', {}, s.map(m => { const i = m.mes - 1, b = R.base, t = v => v == null ? '' : num(v), r = v => v == null ? '' : reais(v); return h('tr', {}, h('th', { scope: 'row' }, m.mes), h('td', {}, t(m.novos)), h('td', {}, t(m.ativos)), h('td', { class: 'fraco' }, t(b.ativos[i])), h('td', {}, r(m.receita)), h('td', { class: 'fraco' }, r(b.receita[i])), h('td', {}, r(m.resultado)), h('td', {}, r(m.caixa)), h('td', { class: m.perda >= P.dinheiro.teto ? 'acima' : '' }, r(m.perda)), h('td', {}, h('button', { class: 'texto', type: 'button', onclick: () => abreMes(m.mes) }, 'Mudar'))); }))))
+      : h('p', { class: 'vazio' }, 'Nenhum mês lançado.')));
+}
+
+function telaRiscos() {
+  const PR = ['Desconhecida', 'Alta', 'Média'], IM = ['Baixo a médio', 'Médio', 'Alto', 'Muito alto'], ES = [['', 'Sem conferência'], ['calmo', 'Sem sinal'], ['atencao', 'Atenção'], ['disparou', 'Disparou']];
+  const velho = x => !x.visto || diasEntre(x.visto, hoje()) > 30, abre = r => { const el = $(`#risco-${r.id}`); el.scrollIntoView({ block: 'center' }); el.focus(); };
+  const devendo = P.riscos.filter(r => velho(A.riscos[r.id] || {})).length;
+  return h('div', { class: 'miolo' }, h('h1', {}, 'Riscos'), h('p', { class: 'intro' }, `Cada risco precisa de um sócio que vigia e de uma conferência por mês. ${devendo ? `${plural(devendo, 'risco está', 'riscos estão')} sem conferência nos últimos 30 dias.` : 'Todos conferidos nos últimos 30 dias.'}`),
+    h('div', { class: 'mapa', role: 'group', 'aria-label': 'Riscos por probabilidade e impacto' }, h('span', { class: 'canto' }, 'Probabilidade'), IM.map(i => h('b', {}, i)),
+      PR.map((p, a) => [h('b', {}, p), IM.map((i, b) => h('div', { class: `calor c${Math.min(4, b + (a < 2 ? 1 : 0) + 1)}` }, P.riscos.filter(r => r.prob === p && r.impacto === i).map(r => h('button', { type: 'button', class: (A.riscos[r.id] || {}).s || '', title: r.nome, 'aria-label': `Risco ${r.num}: ${r.nome}`, onclick: () => abre(r) }, r.num))))]),
+      h('span', { class: 'pe' }, 'Impacto no caixa')),
+    h('ul', { class: 'riscos' }, P.riscos.map(r => { const x = A.riscos[r.id] || {}; return h('li', { class: x.s || '', id: `risco-${r.id}`, tabindex: '-1' },
+      h('div', { class: 'cab' }, h('b', {}, r.num), h('h2', {}, r.nome), h('span', {}, `Probabilidade ${r.prob.toLowerCase()}, impacto ${r.impacto.toLowerCase()}`)),
+      h('dl', {}, [['Sinal para vigiar', r.sinal], ['Resposta', r.resposta], ['Regra de parada', r.regra]].map(([a, b]) => h('div', {}, h('dt', {}, a), h('dd', {}, b)))),
+      x.nota && h('p', { class: 'nota' }, x.nota),
+      h('div', { class: 'acoes' },
+        campo('Quem vigia', h('select', { id: `vigia-${r.id}`, onchange: ev => grava('riscos', r.id, { vigia: ev.target.value }) }, opcoes([['', `Sugestão: ${pessoa(r.sugere).curto}`], ...P.pessoas.filter(p => p.socio).map(p => [p.id, p.nome])], x.vigia))),
+        campo('Situação', h('select', { id: `sit-${r.id}`, onchange: ev => grava('riscos', r.id, { s: ev.target.value, visto: hoje() }) }, opcoes(ES, x.s))),
+        h('button', { type: 'button', onclick: () => grava('riscos', r.id, { visto: hoje(), s: x.s || 'calmo' }) }, 'Conferi hoje'),
+        h('button', { class: 'texto', type: 'button', onclick: () => abreNota(r.nome, x.nota, nota => grava('riscos', r.id, { nota }, { nota: x.nota })) }, x.nota ? 'Mudar anotação' : 'Anotar'),
+        h('span', { class: velho(x) ? 'tarde' : '' }, x.visto ? `Conferido em ${dataCurta(x.visto)}` : 'Nunca conferido'))); })));
+}
+
+function telaSocios(cal) {
+  const soc = P.pessoas.filter(p => p.socio), ini = A.config.inicio?.v, m = ini && ini <= hoje() ? mesesEntre(ini, hoje()) : null, q = quotas(m), ts = todas();
+  const agora = new Date(), tri = Math.floor(agora.getMonth() / 3), chaves = [0, 1, 2].map(i => `${agora.getFullYear()}-${doisD(tri * 3 + i + 1)}`), meta = P.horas.semana * 13 * P.horas.minimo;
+  const horas = Object.keys(A.horas).sort().reverse(), D = P.quotas;
+  return h('div', { class: 'miolo' }, h('div', { class: 'titulo' }, h('h1', {}, 'Sócios'), h('button', { class: 'cheio', type: 'button', onclick: () => abreHoras(hoje().slice(0, 7)) }, 'Lançar horas do mês')),
+    h('div', { class: 'socios' }, soc.map(p => { const f = chaves.reduce((s, k) => s + (A.horas[k]?.[p.id] || 0), 0), ab = ts.filter(t => !fechada(t) && t.quem.includes(p.id) && cal[t.et].estado === 'atual').length;
+      return h('section', {}, h('h2', {}, p.nome), h('p', {}, p.papel), h('p', { class: 'grande' }, `${num(f)} h`, h('small', {}, `no trimestre; o mínimo é ${num(meta)} h`)), barra(f, meta, f >= meta ? 'cheia' : ''),
+        h('button', { class: 'texto', type: 'button', onclick: () => { filtro.quem = p.id; filtro.sit = 'abertas'; filtro.texto = ''; vai('etapas'); } }, `${plural(ab, 'tarefa aberta', 'tarefas abertas')} nesta etapa`)); })),
+    h('section', { class: 'bloco' }, h('h2', {}, 'Quotas já firmadas'), h('p', { class: 'grande' }, `${num(q, q % 1 ? 2 : 0)}%`, h('small', {}, `das quotas de cada sócio${m == null ? '; conta a partir da data de início' : `, no mês ${m} do calendário`}`)),
+      h('div', { class: 'escala firma' }, h('i', { est: { width: `${q}%` } }), [D.inicial, D.limite].map(x => h('b', { est: { left: `${x}%` } }))),
+      h('ul', { class: 'marcosq' }, [[D.carencia, `${D.inicial}% de uma vez`], [D.carencia + (D.limite - D.inicial) / D.mensal, `${D.limite}%, a ${num(D.mensal, 2)}% por mês`], [D.final, D.finalTexto]].map(([a, b]) => h('li', { class: m >= a ? 'foi' : '' }, h('b', {}, `Mês ${a}`), ` ${b}`, ini && h('small', {}, dataCurta(maisMeses(ini, a)))))), h('p', {}, D.nota)),
+    h('section', { class: 'bloco' }, h('h2', {}, 'Horas lançadas'), horas.length ? h('div', { class: 'rolo' }, h('table', {}, h('thead', {}, h('tr', {}, ['Mês', ...soc.map(p => p.curto), ''].map(x => h('th', {}, x)))),
+      h('tbody', {}, horas.map(k => h('tr', {}, h('th', { scope: 'row' }, rotMes(k)), soc.map(p => h('td', {}, A.horas[k][p.id] != null ? num(A.horas[k][p.id]) : '')), h('td', {}, h('button', { class: 'texto', type: 'button', onclick: () => abreHoras(k) }, 'Mudar'))))))) : h('p', { class: 'vazio' }, 'Nenhuma hora lançada.')));
+}
+
+function telaDiario() {
+  const d = vivos('diario').sort((a, b) => a.data < b.data ? 1 : -1);
+  return h('div', { class: 'miolo' }, h('div', { class: 'titulo' }, h('h1', {}, 'Diário'), h('button', { class: 'cheio', type: 'button', onclick: () => abreDecisao() }, 'Anotar uma decisão')),
+    h('section', { class: 'bloco' }, h('h2', {}, 'Decisões'), d.length ? h('ul', { class: 'decisoes' }, d.map(x => h('li', {}, h('small', {}, dataCurta(x.data)), h('div', {}, h('p', {}, x.texto), x.quem?.length ? h('small', {}, nomes(x.quem)) : null), h('button', { class: 'texto', type: 'button', onclick: () => abreDecisao(x) }, 'Mudar')))) : h('p', { class: 'vazio' }, 'Nenhuma decisão anotada. As decisões de etapa entram aqui sozinhas.')),
+    h('section', { class: 'bloco' }, h('h2', {}, 'Mudanças recentes'), listaMudancas(30)),
+    h('section', { class: 'bloco ajustes' }, h('h2', {}, 'Ajustes'),
+      h('p', {}, h('button', { type: 'button', onclick: abreInicio }, 'Data de início'), h('button', { type: 'button', onclick: abreQuem }, 'Quem está usando'),
+        h('button', { type: 'button', onclick: exporta }, 'Exportar o andamento'),
+        h('label', { class: 'botao' }, 'Importar um andamento', h('input', { id: 'importa', type: 'file', accept: '.json,application/json', onchange: importa })),
+        LOCAL ? h('button', { type: 'button', onclick: apagaTudo }, 'Apagar tudo') : h('button', { type: 'button', onclick: sai }, 'Sair')),
+      h('p', { class: 'vazio' }, LOCAL ? 'Versão local: o andamento fica só neste navegador. Exporte de vez em quando e importe em outro aparelho; o painel junta os dois e fica com a mudança mais recente de cada campo.'
+        : 'O andamento fica no repositório privado. Cada salvamento vira um registro com data e autor.')));
+}
+
+/* ---------------------------------------------------------------- caixas de diálogo */
+const recusa = (el, msg) => { el.setCustomValidity(msg); el.reportValidity(); el.form.addEventListener('input', () => el.setCustomValidity(''), { once: true }); return false; };
+const SONUMEROS = 'Use só números, como 1.234,50.';
+function abre(titulo, corpo, salvar, extra, rotulo = 'Salvar', classe = 'cheio') {
+  const d = $('#caixa');
+  d.replaceChildren(h('form', { method: 'dialog', onsubmit: ev => { ev.preventDefault(); if (salvar(new FormData(ev.target), ev.target) !== false) d.close(); } },
+    h('h2', { id: 'caixa-titulo' }, titulo), corpo,
+    h('div', { class: 'pe' }, extra, h('button', { type: 'button', onclick: () => d.close() }, 'Cancelar'), h('button', { class: classe, type: 'submit' }, rotulo))));
+  if (!d.open) d.showModal();
+}
+const marcas = (nome, lista, atual) => h('fieldset', {}, h('legend', {}, 'Responsáveis'), lista.map(p => h('label', {}, h('input', { type: 'checkbox', name: nome, value: p.id, checked: atual.includes(p.id) }), p.nome)));
+
+function abreTarefa(id) {
+  const t = tarefa(id), cal = calendario(), p = prazo(t, cal), e = etapa(t.et), abertas = t.decide ? condicoes(t.et, cal).filter(x => x.estado !== 'segue') : [];
+  const apaga = t.extra || A.extras[id] ? h('button', { class: 'texto perigo', type: 'button', onclick: () => { grava('extras', id, { apagado: true }); $('#caixa').close(); } }, 'Apagar') : null;
+  abre(t.titulo, [
+    t.como && h('p', {}, t.como),
+    h('p', { class: 'meta' }, h('span', {}, e.nome), t.fonte && h('span', {}, fonteDe(t.fonte)), h('span', {}, `prazo ${t.sug ? 'sugerido' : 'do plano'}: ${p.texto}`)),
+    abertas.length ? h('div', { class: 'aviso' }, h('strong', {}, `${plural(abertas.length, 'condição ainda aberta', 'condições ainda abertas')}. A regra escrita manda parar se uma falhar.`), h('ul', {}, abertas.map(x => h('li', {}, `${x.nome}: ${NOMECOND[x.estado].toLowerCase()}`)))) : null,
+    t.decide ? campo('Decisão', h('select', { name: 'res', id: 'd-res' }, opcoes([['', 'Ainda não decidida'], ['segue', 'Segue para a próxima etapa'], ['para', 'Para aqui']], t.s === 'feito' ? t.res : '')))
+      : campo('Situação', h('select', { name: 's', id: 'd-s' }, opcoes(SIT, t.s))),
+    h('div', { class: 'dupla' }, campo(t.decide ? 'Data da decisão' : 'Concluída em', h('input', { type: 'date', name: 'feitoEm', id: 'd-feito', valor: t.feitoEm || '' })), campo('Prazo próprio', h('input', { type: 'date', name: 'prazo', id: 'd-prazo', valor: t.prazoNovo || '' }), 'Vazio usa o prazo do painel.')),
+    marcas('quem', P.pessoas, t.quem),
+    campo('Anotação', h('textarea', { name: 'nota', id: 'd-nota', rows: 3 }, t.nota || '')),
+    campo('Endereço da prova', h('input', { type: 'url', name: 'prova', id: 'd-prova', placeholder: 'https://', pattern: 'https://.*', valor: t.prova || '' }), 'Parecer, resposta, proposta, planilha.'),
+  ], f => {
+    const quem = f.getAll('quem'), padrao = (P.tarefas.find(x => x.id === id) || A.extras[id]).quem;
+    const x = { nota: f.get('nota').trim(), prova: f.get('prova').trim(), prazo: f.get('prazo') || null, quem: quem.length && String([...quem].sort()) !== String([...padrao].sort()) ? quem : null };
+    if (t.decide) { x.res = f.get('res') || null; x.s = x.res ? 'feito' : 'fazer'; } else x.s = f.get('s');
+    x.feitoEm = x.s === 'feito' ? f.get('feitoEm') || hoje() : null;
+    if (t.decide && x.res && (t.s !== 'feito' || t.res !== x.res)) grava('diario', novoId(), { data: x.feitoEm, quem: quem.length ? quem : t.quem,
+      texto: `${e.nome}: ${x.res === 'para' ? 'parar aqui' : 'seguir para a próxima etapa'}${x.res === 'segue' && abertas.length ? `, com ${plural(abertas.length, 'condição aberta', 'condições abertas')}` : ''}.${x.nota ? ' ' + x.nota : ''}` });
+    grava('tarefas', id, x, { nota: t.nota, prova: t.prova, prazo: t.prazoNovo, quem: t.quemMudou ? t.quem : null, s: t.s, res: t.res, feitoEm: t.feitoEm });
+  }, apaga);
+}
+function abreNova(et) {
+  abre(`Nova tarefa em ${etapa(et).nome}`, [campo('Tarefa', h('input', { name: 'titulo', id: 'n-titulo', required: true, maxlength: 160 })), campo('Como fazer', h('textarea', { name: 'como', id: 'n-como', rows: 3 })),
+    campo('Prazo', h('input', { type: 'date', name: 'prazo', id: 'n-prazo' })), marcas('quem', P.pessoas, eu ? [eu] : [])],
+  f => { grava('extras', `x-${novoId()}`, { et, grupo: 'Acrescentadas', titulo: f.get('titulo').trim(), como: f.get('como').trim(), prazo: f.get('prazo') || null, quem: f.getAll('quem') }); });
+}
+function abreGasto(x) {
+  const cal = calendario(), sel = x?.tipo === 'aporte' ? 'aporte' : x ? (P.custos.some(c => c.id === x.item) ? x.item : `fora:${x.et}`) : P.custos.find(c => c.et === cal.atual)?.id;
+  const grupos = antes().map(e => h('optgroup', { label: e.nome }, P.custos.filter(c => c.et === e.id).map(c => h('option', { value: c.id, selected: c.id === sel }, c.nome)), h('option', { value: `fora:${e.id}`, selected: sel === `fora:${e.id}` }, 'Fora do previsto')));
+  abre(x ? 'Mudar o lançamento' : 'Lançar gasto ou aporte', [
+    campo('O que é', h('select', { name: 'item', id: 'g-item' }, h('option', { value: 'aporte', selected: sel === 'aporte' }, 'Aporte de um sócio'), grupos)),
+    h('div', { class: 'dupla' }, campo('Valor em reais', h('input', { name: 'valor', id: 'g-valor', inputmode: 'decimal', required: true, valor: x ? num(x.valor, 2) : '' }), 'Zero, se saiu de graça.'), campo('Data', h('input', { type: 'date', name: 'data', id: 'g-data', required: true, valor: x?.data || hoje() }))),
+    campo('Sócio, se for aporte', h('select', { name: 'quem', id: 'g-quem' }, opcoes(P.pessoas.filter(p => p.socio).map(p => [p.id, p.nome]), x?.quem || eu))),
+    campo('Descrição', h('input', { name: 'desc', id: 'g-desc', maxlength: 160, valor: x?.desc || '' }))],
+  (f, form) => {
+    const v = lerNumero(f.get('valor')), i = f.get('item');
+    if (!(v > 0 || (v === 0 && i !== 'aporte'))) return recusa(form.elements.valor, 'Digite um valor, como 1.234,50.');
+    const fora = i.startsWith('fora:');
+    grava('gastos', x?.id || novoId(), { tipo: i === 'aporte' ? 'aporte' : 'gasto', item: i === 'aporte' || fora ? null : i, et: i === 'aporte' ? null : fora ? i.slice(5) : P.custos.find(c => c.id === i).et, quem: i === 'aporte' ? f.get('quem') : null, valor: v, data: f.get('data'), desc: f.get('desc').trim() }, x || {});
+  }, x && h('button', { class: 'texto perigo', type: 'button', onclick: () => { grava('gastos', x.id, { apagado: true }); $('#caixa').close(); } }, 'Apagar'));
+}
+function abreMes(m) {
+  const g = A.meses[m], x = g && !g.apagado ? g : {}, b = P.rampa.base, ref = { novos: b.novos, ativos: b.ativos, receita: b.receita, variaveis: b.variavel, fixos: b.fixo };
+  const cs = P.camposMes.filter(c => !c.so || c.so === m), noPlano = c => ref[c.id]?.[m - 1] != null && `No plano: ${c.tipo === 'rs' ? reais(ref[c.id][m - 1]) : num(ref[c.id][m - 1])}.`;
+  abre(`Números do mês ${m}`, [h('p', {}, 'Custos variáveis incluem o custo de trazer clientes. Resultado, caixa, perda e gatilhos saem sozinhos.'),
+    h('div', { class: 'dupla' }, cs.map(c => campo(c.rot, c.tipo === 'sn' ? h('select', { name: c.id, id: `m-${c.id}` }, opcoes(SIMNAO, x[c.id])) : h('input', { name: c.id, id: `m-${c.id}`, inputmode: 'decimal', valor: mostra(x[c.id]) }), [c.ajuda, noPlano(c)].filter(Boolean).join(' '))))],
+  (f, form) => {
+    const r = {};
+    for (const c of cs) { const v = c.tipo === 'sn' ? f.get(c.id) || null : lerNumero(f.get(c.id)); if (Number.isNaN(v)) return recusa(form.elements[c.id], SONUMEROS); r[c.id] = v; }
+    if (r.analistas > (r.fixos ?? 0)) return recusa(form.elements.analistas, 'Passa dos custos fixos, e este custo já está dentro deles.');
+    if (x !== g && Object.values(r).every(v => v == null)) return recusa(form.elements[cs[0].id], 'Digite pelo menos um número do mês.');
+    // Mês apagado e lançado de novo começa limpo: os números antigos não voltam nos campos deixados em branco.
+    grava('meses', String(m), g?.apagado ? { ...Object.fromEntries(P.camposMes.map(c => [c.id, null])), ...r, apagado: false } : r, g?.apagado ? { ...g } : { ...x });
+  }, x === g && h('button', { class: 'texto perigo', type: 'button', onclick: () => { grava('meses', String(m), { apagado: true }); $('#caixa').close(); } }, 'Apagar'));
+}
+function abreHoras(k) {
+  const soc = P.pessoas.filter(p => p.socio); let via = { ...A.horas[k] };
+  const caixas = soc.map(p => h('input', { name: p.id, id: `h-${p.id}`, inputmode: 'decimal', valor: mostra(via[p.id]), oninput: ev => { ev.target.dataset.digitado = '1'; } }));
+  // Trocar o mês traz as horas já lançadas nele, sem mexer no que a pessoa acabou de digitar.
+  const troca = ev => { via = { ...A.horas[ev.target.value] }; for (const c of caixas) if (!c.dataset.digitado) c.value = mostra(via[c.name]); };
+  abre('Horas do mês', [campo('Mês', h('input', { type: 'month', name: 'mes', id: 'h-mes', required: true, valor: k, onchange: troca })), h('p', {}, `O combinado é de ${P.horas.semana} horas por semana para cada sócio, cerca de ${num(P.horas.semana * 52 / 12)} por mês.`),
+    h('div', { class: 'dupla' }, soc.map((p, i) => campo(p.nome, caixas[i])))],
+  (f, form) => {
+    if (!/^\d{4}-\d{2}$/.test(f.get('mes'))) return recusa(form.elements.mes, 'Escolha o mês, como 2027-01.');
+    const r = {}; for (const c of caixas) { r[c.name] = lerNumero(c.value); if (Number.isNaN(r[c.name])) return recusa(c, SONUMEROS); }
+    grava('horas', f.get('mes'), r, via);
+  });
+}
+function abreDecisao(x) {
+  abre(x ? 'Mudar a decisão' : 'Anotar uma decisão', [campo('O que foi decidido', h('textarea', { name: 'texto', id: 'x-texto', rows: 4, required: true }, x?.texto || '')), campo('Data', h('input', { type: 'date', name: 'data', id: 'x-data', required: true, valor: x?.data || hoje() })), marcas('quem', P.pessoas.filter(p => p.socio), x?.quem || P.pessoas.filter(p => p.socio).map(p => p.id))],
+    f => { grava('diario', x?.id || novoId(), { texto: f.get('texto').trim(), data: f.get('data'), quem: f.getAll('quem') }, x || {}); },
+    x && h('button', { class: 'texto perigo', type: 'button', onclick: () => { grava('diario', x.id, { apagado: true }); $('#caixa').close(); } }, 'Apagar'));
+}
+function abreNota(titulo, atual, ao) { abre(titulo, campo('Anotação', h('textarea', { name: 'nota', id: 'o-nota', rows: 5 }, atual || '')), f => { ao(f.get('nota').trim()); }); }
+function abreInicio() {
+  const via = { v: A.config.inicio?.v };
+  abre('Início do plano', [h('p', {}, 'Primeiro dia da primeira etapa. Os prazos saem dela; cada etapa seguinte começa na data em que a anterior for decidida.'), campo('Data de início', h('input', { type: 'date', name: 'v', id: 'i-data', valor: via.v || '' }))],
+    f => { grava('config', 'inicio', { v: f.get('v') || null }, via); });
+}
+function abreQuem() {
+  abre('Quem está usando', campo('Nome', h('select', { name: 'eu', id: 'q-eu' }, opcoes(P.pessoas.map(p => [p.id, p.nome]), eu)), 'Aparece ao lado de cada mudança.'),
+    f => { eu = f.get('eu'); guarda.por('painel.quem', eu, true); desenha(); });
+}
+function exporta() {
+  const a = h('a', { href: URL.createObjectURL(new Blob([JSON.stringify(A, null, 1)], { type: 'application/json' })), download: `andamento_${hoje()}.json` });
+  document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+}
+async function importa(ev) {
+  const arq = ev.target.files[0], texto = await arq.text(), antes = A; ev.target.value = '';
+  try {
+    const j = JSON.parse(texto);
+    if (j?.versao !== 1 || !j.tarefas) throw new Error();
+    A = junta(A, j);
+    const cal = calendario(); for (const d of Object.values(DESENHOS)) d(cal);   // um arquivo malfeito não pode quebrar nenhuma tela
+  } catch { A = antes; recado('Este arquivo não é um andamento exportado pelo painel.'); return; }
+  sujo = true; guardaLocal(); if (!LOCAL) enviar(); desenha(); recado('Andamento importado e juntado ao que já havia.');
+}
+function apagaTudo() {
+  abre('Apagar tudo', h('p', {}, 'Apaga deste navegador tudo o que foi lançado: tarefas, medidas, dinheiro, meses, riscos, horas e diário. Não dá para desfazer. Para guardar uma cópia, cancele e exporte antes.'), () => {
+    for (const k of ['painel.local', 'painel.quem']) guarda.tirar(k);
+    A = vazio(); eu = ''; avisa('Só neste navegador'); desenha(); recado('Tudo apagado. O painel voltou ao começo.');
+  }, null, 'Apagar tudo', 'cheio mau');
+}
+function sai() {
+  if (sujo) { recado('Ainda há mudança sem salvar. Espere aparecer “Salvo” e saia de novo.'); return; }
+  for (const k of ['painel.chave', 'painel.repo', 'painel.quem', rascunho()]) guarda.tirar(k);
+  location.hash = ''; location.reload();
+}
+
+/* ---------------------------------------------------------------- desenho e navegação */
+const DESENHOS = { agora: telaAgora, etapas: telaEtapas, testes: telaTestes, dinheiro: telaDinheiro, operacao: telaOperacao, riscos: telaRiscos, socios: telaSocios, diario: telaDiario };
+function vai(tela, ancora) { if (location.hash === `#${tela}`) desenha(); else location.hash = tela; if (ancora) setTimeout(() => $(`#et-${ancora}`)?.scrollIntoView(), 60); }
+// Ao tirar da tela um campo em que se digita, o Chrome dispara change nele: sem esta trava, gravaria o número pela metade.
+let telaAnterior = null, trocando = false;
+function poeTela(...x) { trocando = true; $('#raiz').replaceChildren(...x); trocando = false; }
+function desenha() {
+  if (!P || (!LOCAL && !conexao)) return;
+  const tela = TELAS.some(t => t[0] === location.hash.slice(1)) ? location.hash.slice(1) : 'agora', at = document.activeElement;
+  if (at?.dataset.digitado && telaAnterior !== tela && $('#raiz').contains(at)) at.dispatchEvent(new Event('change'));   // saiu da tela: vale o que digitou
+  const cal = calendario(), foco = at?.id && $('#raiz').contains(at) ? { id: at.id, v: at.dataset.digitado ? at.value : null, a: at.selectionStart, b: at.selectionEnd } : null, y = scrollY;
+  const corpo = DESENHOS[tela](cal);
+  poeTela(
+    h('header', { class: 'topo' }, h('div', { class: 'miolo' }, h('p', { class: 'marca-nome' }, h('strong', {}, P.titulo), h('span', {}, P.subtitulo)),
+      h('p', { class: 'estado' }, h('span', { id: 'situacao' }, situacao), h('button', { type: 'button', onclick: abreQuem }, pessoa(eu)?.nome || 'Quem é você?'))),
+      h('nav', { class: 'miolo', 'aria-label': 'Telas' }, TELAS.map(([a, b]) => h('a', { href: `#${a}`, 'aria-current': a === tela ? 'page' : null }, b)))),
+    h('main', { class: `tela-${tela}` }, corpo),
+    h('footer', { class: 'miolo' }, `Regras e números: ${P.fonte}.`));
+  if (telaAnterior === tela) scrollTo(0, y); else { scrollTo(0, 0); $('nav [aria-current]')?.scrollIntoView({ inline: 'center', block: 'nearest' }); }
+  telaAnterior = tela;
+  const el = foco && document.getElementById(foco.id);
+  if (!el) return;
+  if (foco.v != null) {   // valor posto por código não dispara change: ao sair do campo, o painel dispara
+    el.value = foco.v; el.dataset.digitado = '1';
+    el.addEventListener('blur', () => { if (el.dataset.digitado) el.dispatchEvent(new Event('change')); }, { once: true });
+  }
+  el.focus({ preventScroll: true });
+  if (foco.a != null) try { el.setSelectionRange(foco.a, foco.b); } catch { /* campo sem seleção */ }
+}
+
+// No GitHub Pages, o endereço já diz o repositório: dono.github.io/nome.
+const repoDaPagina = () => { const dono = location.hostname.match(/^([\w-]+)\.github\.io$/)?.[1], nome = location.pathname.split('/')[1]; return dono && nome ? `${dono}/${nome}` : ''; };
+// Ajuda na página aberta, antes da entrada: só fala do GitHub, nada do plano. Supõe repositório de uma organização.
+function ajudaChave() {
+  const [dono, nome] = repoDaPagina().split('/'), b = x => h('b', { lang: 'en' }, x), org = () => h('b', {}, dono || 'dona do repositório');
+  // Data e hora no nome da chave, para duas não ficarem iguais na lista. O GitHub aceita até 40 letras.
+  const d = new Date(), rotulo = encodeURIComponent(`${(nome || 'painel').slice(0, 23)} ${hoje()} ${doisD(d.getHours())}h${doisD(d.getMinutes())}`);
+  const elo = (caminho, texto) => h('a', { href: `https://github.com/${caminho}`, target: '_blank', rel: 'noopener noreferrer' }, texto);
+  const passos = [
+    ['Entre no GitHub com a sua conta. Se não tem uma, ', elo('signup', 'crie'), ' e confirme o e-mail.'],
+    ['A conta precisa fazer parte da organização ', org(), '. Se ainda não faz, mande o seu nome de usuário a quem cuida do painel e ', dono ? elo(`orgs/${dono}/invitation`, 'aceite o convite') : 'aceite o convite', ', que também chega por e-mail.'],
+    [elo(`settings/personal-access-tokens/new?name=${rotulo}${dono ? `&target_name=${dono}` : ''}&expires_in=90&contents=write`, 'Abra a criação da chave'), '. O nome, a organização, o prazo de 90 dias e a permissão já vêm preenchidos. Se ', b('Resource owner'), ' não mostrar a organização ', org(), ', falta aceitar o convite.'],
+    ['Em ', b('Repository access'), ', escolha ', b('Only select repositories'), ' e marque só ', h('b', {}, nome || 'o repositório do painel'), '. Se ele não estiver na lista, falta liberar o seu acesso: peça a quem cuida do painel, sem marcar outra opção.'],
+    ['Em ', b('Permissions'), ', confira se ', b('Contents'), ' está em ', b('Read and write'), '. ', b('Metadata'), ', só de leitura, aparece sozinho.'],
+    ['Clique em ', b('Generate token'), ' e confirme. O GitHub pode pedir a sua senha ou o código de duas etapas.'],
+    ['Copie a chave, que começa com ', h('b', {}, 'github_pat_'), '. Ela aparece uma vez só: guarde-a num gerenciador de senhas e cole acima.'],
+    ['Se o GitHub marcar a chave como ', b('pending'), ', ela só funciona depois de aprovada por quem administra a organização.']];
+  return h('details', { class: 'ajuda', open: abertos.has('ajuda'), ontoggle: ev => { if (ev.target.open) abertos.add('ajuda'); else abertos.delete('ajuda'); } },
+    h('summary', {}, h('h2', {}, 'Não tem a chave? Veja como criar')), h('ol', {}, passos.map(x => h('li', {}, x))),
+    h('p', {}, 'Quem tem a chave lê e muda os dados do painel. Não a mande por mensagem. Se ela vazar, apague-a no GitHub e crie outra.'));
+}
+function entradaChave(erro) {
+  poeTela(h('main', { class: 'porta' }, h('form', { onsubmit: async ev => {
+    ev.preventDefault(); const f = new FormData(ev.target), b = $('button', ev.target);
+    const nova = { repo: f.get('repo').trim().replace(/^https:\/\/github\.com\//, '').replace(/\/$/, ''), chave: f.get('chave').trim() };
+    if (!/^[\w.-]+\/[\w.-]+$/.test(nova.repo)) return entradaChave('Escreva o repositório como dono/nome.');
+    conexao = nova;
+    b.disabled = true; b.textContent = 'Abrindo…';
+    try { await conecta(); guarda.por('painel.repo', conexao.repo); guarda.por('painel.chave', conexao.chave); } catch (e) { conexao = null; entradaChave(e.message); }
+  } }, h('h1', {}, 'Painel'), h('p', {}, 'Os dados ficam num repositório privado do GitHub. Entre com a sua chave de acesso a ele.'), erro && h('p', { class: 'aviso', role: 'alert' }, erro),
+  campo('Repositório', h('input', { name: 'repo', id: 'p-repo', required: true, autocomplete: 'off', spellcheck: 'false', placeholder: 'dono/nome', valor: guarda.ler('painel.repo') || repoDaPagina() })),
+  campo('Chave de acesso', h('input', { name: 'chave', id: 'p-chave', type: 'password', required: true, autocomplete: 'off' }), 'Só vai para o GitHub e some ao fechar a aba. Guarde-a num gerenciador de senhas e cole aqui; não a salve no navegador.'),
+  h('button', { class: 'cheio', type: 'submit' }, 'Entrar')), ajudaChave()));
+}
+async function conecta() {
+  const plano = await lePlano();
+  let pend = null; try { pend = JSON.parse(guarda.ler(rascunho()) || 'null'); } catch { /* rascunho ilegível */ }
+  A = junta(vazio(), pend); await baixa(); P = plano; sujo = !!pend;
+  document.title = `Painel ${P.titulo}`; avisa('Salvo'); desenha(); if (sujo) enviar(); if (!eu) abreQuem();
+}
+function erroGeral(e) { poeTela(h('main', { class: 'porta' }, h('h1', {}, 'O painel não abriu'), h('p', {}, `Erro: ${e.message}`))); }
+
+async function comeca() {
+  addEventListener('hashchange', desenha);
+  let larg = innerWidth, r = 0;
+  addEventListener('resize', () => { if (innerWidth !== larg) { larg = innerWidth; clearTimeout(r); r = setTimeout(desenha, 150); } });
+  addEventListener('beforeunload', ev => { if (!LOCAL && sujo) ev.preventDefault(); });
+  document.addEventListener('visibilitychange', atualiza); setInterval(atualiza, 120000);
+  if (LOCAL) {
+    P = JSON.parse(embutido.textContent);
+    for (const k of ['painel.andamento', 'painel.eu']) guarda.tirar(k);   // nomes de antes, só com cliques de teste
+    A = junta(vazio(), leLocal());
+    addEventListener('storage', ev => { if (ev.key === 'painel.local') { A = junta(vazio(), leLocal()); desenha(); } });   // outra aba mudou
+    avisa('Só neste navegador'); return desenha();
+  }
+  const repo = guarda.ler('painel.repo'), chave = guarda.ler('painel.chave');
+  if (!repo || !chave) return entradaChave();
+  conexao = { repo, chave };
+  try { await conecta(); } catch (e) { conexao = null; entradaChave(e.message); }
+}
+
+if (typeof globalThis.__testePainel === 'function') globalThis.__testePainel({ poe: (p, a) => { P = p; A = a || vazio(); }, julga, serie, avaliaRegras, quotas, junta, muda, custoDe, posicaoDinheiro, lerNumero, calendario, conta, vazio, maisMeses, mesesEntre });
+else comeca().catch(erroGeral);
+})();
