@@ -428,7 +428,10 @@ function avaliaRegras(s = serie()) {
 function quotas(m) { const q = P.quotas; return m == null || m < q.carencia ? 0 : m >= q.final ? 100 : Math.min(q.limite, q.inicial + q.mensal * (m - q.carencia)); }
 
 /* ---------------------------------------------------------------- pedaços da tela */
-const selo = (classe, texto) => h('span', { class: `selo ${classe}` }, texto);
+// Com id, o próprio selo abre a explicação: um "?" em cada linha de tarefa pesaria na tela.
+const selo = (classe, texto, id, chave) => { const d = id && dica(id, texto, chave, `selo ${classe} aj`, texto); return d ? h('span', { class: 'com-dica' }, d) : h('span', { class: `selo ${classe}` }, texto); };
+// Botão com um "?" ao lado, os dois num só bloco, para a ajuda abrir junto dele.
+const comAjuda = (el, id, chave) => { const d = dica(id, el.textContent, chave); return d ? h('span', { class: `com-dica${el.matches('.so-tela') ? ' so-tela' : ''}` }, el, d) : el; };
 const barra = (v, max, classe = '') => h('span', { class: `barra ${classe}` }, h('i', { est: { width: `${Math.max(0, Math.min(100, max ? v / max * 100 : 0))}%` } }));
 const nomes = ids => ids.length === gente().filter(p => p.socio).length && ids.every(i => pessoa(i)?.socio) ? 'Todos os sócios' : ids.map(i => pessoa(i)?.curto || i).join(', ');
 
@@ -451,12 +454,12 @@ function paira(ev, id) {   // sem id, fecha a que estiver aberta
     else if (!id && bolha?.isConnected && !presa) bolha.hidePopover();
   }, id ? 120 : 250);
 }
-function dica(id, nome, chave = id) {
+function dica(id, nome, chave = id, classe = 'dica', dentro) {   // classe e dentro: quando quem abre é um selo, e não o "?"
   const texto = P?.ajudas?.[chave] || AJUDAS[chave];
   return texto && 'popover' in HTMLElement.prototype && [
-    h('button', { class: 'dica', type: 'button', id: `aj-${id}`, popovertarget: `dica-${id}`, 'aria-label': `Ajuda: ${nome}`,
+    h('button', { class: classe, type: 'button', id: `aj-${id}`, popovertarget: `dica-${id}`, 'aria-label': `Ajuda: ${nome}`,
       onpointerenter: ev => paira(ev, id), onpointerleave: ev => paira(ev),
-      onclick: ev => { clearTimeout(relogioDica); if (bolha?.id === `dica-${id}` && !presa) ev.preventDefault(); presa = true; } }),
+      onclick: ev => { clearTimeout(relogioDica); if (bolha?.id === `dica-${id}` && !presa) ev.preventDefault(); presa = true; } }, dentro),
     h('div', { class: 'bolha', id: `dica-${id}`, popover: 'auto', onpointerenter: ev => { if (ev.pointerType === 'mouse') clearTimeout(relogioDica); }, onpointerleave: ev => paira(ev),
       onbeforetoggle: ev => { if (ev.newState === 'open') situa(bolha = ev.target); else if (bolha === ev.target) { bolha = null; presa = false; } } }, texto.split('\n').map(x => h('div', {}, x)))];
 }
@@ -484,7 +487,7 @@ function campo(rot, ctl, nota, chave) {
 // Quem puxa e quem participa, sempre em palavras: o papel não pode depender só de cor ou de negrito.
 function quemFaz(t) {
   if (t.decide) return h('span', {}, 'Todos os sócios');
-  if (!t.dono) return [selo('sem-dono', 'Sem responsável'), t.quem.length > 0 && h('span', {}, nomes(t.quem))];
+  if (!t.dono) return [selo('sem-dono', 'Sem responsável', `selo-dono-${t.id}`, 'selo-sem-dono'), t.quem.length > 0 && h('span', {}, nomes(t.quem))];
   const com = t.participam, socios = P.pessoas.filter(p => p.socio).length, outros = socios > 2 && com.length === socios - 1 && com.every(ehSocio);
   return h('span', {}, `Responsável: ${nomes([t.dono])}${com.length ? ` · com ${outros ? 'os outros sócios' : nomes(com)}` : ''}`);
 }
@@ -500,9 +503,9 @@ function linhaTarefa(t, cal, curta) {
       h('button', { class: 'nome', type: 'button', id: `abre-${t.id}`, onclick: () => abreTarefa(t.id) }, t.titulo),
       !curta && t.como && h('p', {}, t.como),
       h('p', { class: 'meta' },
-        t.s !== 'fazer' && t.s !== 'feito' && selo(t.s, SIT.find(x => x[0] === t.s)[1]),
-        t.decide && t.s === 'feito' && selo(t.res === 'para' ? 'para' : 'segue', t.res === 'para' ? 'Parou' : 'Segue'),
-        t.trava && selo('trava', 'Condição para seguir'),
+        t.s !== 'fazer' && t.s !== 'feito' && selo(t.s, SIT.find(x => x[0] === t.s)[1], `selo-s-${t.id}`, `selo-${t.s}`),
+        t.decide && t.s === 'feito' && selo(t.res === 'para' ? 'para' : 'segue', t.res === 'para' ? 'Parou' : 'Segue', `selo-res-${t.id}`, t.res === 'para' ? 'selo-dec-para' : 'selo-dec-segue'),
+        t.trava && selo('trava', 'Condição para seguir', `selo-trava-${t.id}`, 'selo-trava'),
         quemFaz(t),
         !curta && t.fonte && h('span', {}, fonteDe(t.fonte)),
         t.nota && h('span', { class: 'nota' }, t.nota),
@@ -510,7 +513,7 @@ function linhaTarefa(t, cal, curta) {
     h('p', { class: `prazo${tarde ? ' tarde' : ''}` },
       t.s === 'feito' && t.feitoEm ? `feito em ${dataCurta(t.feitoEm)}` : p.texto,
       tarde && h('small', {}, plural(diasEntre(p.data, hoje()), 'dia de atraso', 'dias de atraso')),
-      !tarde && !fechada(t) && t.sug && !t.prazoNovo && h('small', {}, 'prazo sugerido')));
+      !tarde && !fechada(t) && t.sug && !t.prazoNovo && h('small', {}, dica(`sug-${t.id}`, 'prazo sugerido', 'selo-sug', 'liga', 'prazo sugerido') || 'prazo sugerido')));
 }
 
 function condicoes(et, cal) {
@@ -762,7 +765,7 @@ function telaAgora(cal) {
   return [
     h('section', { class: 'faixa heroi' }, h('div', { class: 'miolo' },
       h('div', { class: 'abertura' }, h('div', {}, h('h1', {}, titulo), h('p', {}, frase), w && avisoEspera(w), botaoPauta('t-pauta', 'texto')),
-        !A.config.inicio?.v ? h('button', { class: 'cheio', type: 'button', onclick: abreInicio }, 'Definir a data de início')
+        !A.config.inicio?.v ? comAjuda(h('button', { class: 'cheio', type: 'button', id: 't-inicio', onclick: abreInicio }, 'Definir a data de início'), 'b-inicio-agora', 'b-inicio')
           : tarde.length ? h('button', { class: 'alerta', type: 'button', onclick: () => { filtro.sit = 'atrasadas'; filtro.texto = filtro.quem = ''; vai('etapas'); } }, `${plural(tarde.length, 'tarefa atrasada', 'tarefas atrasadas')}${!minhas ? '' : minhas === tarde.length ? ' com você' : `, ${minhas} com você`}`) : null, imagem('mascote')),
       trilho(cal, caminho), (caminho || cal.lancado) && [cabeca('h2', 'Depois do lançamento', 's-meses'), trilhoMeses(cal)],
       estreito() && h('button', { class: 'texto', type: 'button', id: 't-caminho', 'aria-expanded': String(caminho), onclick: () => { if (!abertos.delete('caminho')) abertos.add('caminho'); desenha(); } }, caminho ? 'Mostrar só a etapa atual' : 'Ver todas as etapas'))),
@@ -772,7 +775,7 @@ function telaAgora(cal) {
           h('div', { class: 'troca', role: 'group', 'aria-label': 'Tarefas de quem' }, [[true, 'Minhas'], [false, 'De todos']].map(([v, r]) =>
             h('button', { type: 'button', id: `t-meu-${v}`, 'aria-pressed': String(so === v), onclick: () => { if (so !== v) for (const k of ['fila', 'soltas', 'junto']) abertos.delete(`mais-${k}`); filtro.meu = v; if (v && !eu) abreQuem(); else desenha(); } }, r)))),
         faltam > 0 && h('div', { class: 'falta-dono' }, h('p', {}, `Falta definir o responsável de ${plural(faltam, 'tarefa', 'tarefas')} desta etapa.`),
-          h('button', { type: 'button', id: 't-resp-agora', onclick: () => abreResponsaveis(e.id, 't-resp-agora', '#h-lista') }, 'Escolher responsáveis')),
+          comAjuda(h('button', { type: 'button', id: 't-resp-agora', onclick: () => abreResponsaveis(e.id, 't-resp-agora', '#h-lista') }, 'Escolher responsáveis'), 'b-resp-agora', 'b-resp')),
         vigio.length || fila.length ? h('ul', { class: 'tarefas' }, vigio.length > 0 && lembraRiscos(vigio), ateOnde(fila, 'mais-fila', cabe).map(t => linhaTarefa(t, cal, true)))
           : !soltas.length && h('p', { class: 'vazio' }, so ? 'Nada aberto com você nesta etapa.' : 'Nenhuma tarefa aberta nesta etapa. Falta registrar a decisão.'),
         fila.length > cabe && verMais('t-ver', 'mais-fila', so ? `Ver as ${fila.length} tarefas com você` : `Ver as ${fila.length} tarefas abertas`),
@@ -785,7 +788,7 @@ function telaAgora(cal) {
           novo.lista.length > 8 && h('button', { class: 'texto', type: 'button', onclick: () => vai('diario') }, `São ${novo.lista.length} mudanças: ver no Diário`)),
         h('section', {}, e.decisao ? cabeca('h2', cond.length ? `Para passar: ${ok} de ${cond.length}` : 'Para passar', 's-passar') : cabeca('h2', 'Regras da operação', 's-regras'),
           e.decisao ? [!cond.length && h('p', {}, tarefa(e.decisao).como), h('ul', { class: 'conds' }, cond.map(x => h('li', { class: x.estado }, h('button', { type: 'button', onclick: x.abre }, x.nome), h('span', {}, dizCond(x))))),
-            h('button', { class: 'cheio', type: 'button', onclick: () => abreTarefa(e.decisao) }, 'Registrar a decisão')]
+            comAjuda(h('button', { class: 'cheio', type: 'button', id: 't-decisao', onclick: () => abreTarefa(e.decisao) }, 'Registrar a decisão'), 'b-decisao', 'b-decisao')]
             : listaRegras(true)),
         h('section', {}, cabeca('h2', 'Dinheiro dos sócios em risco', 's-risco'), medidorTeto(cal), h('button', { type: 'button', id: 't-gasto', onclick: () => abreGasto() }, 'Lançar gasto ou aporte')),
         !novo.lista.length && h('section', {}, cabeca('h2', 'Últimas mudanças', 's-mudancas'), listaMudancas(mudancas(5))))),
@@ -806,16 +809,16 @@ function telaEtapas(cal) {
     const aberta = usado || abertos.has(e.id) || (c.estado === 'atual' && !abertos.has('-' + e.id));
     return h('details', { class: `etapa ${c.estado}`, id: `et-${e.id}`, open: aberta, ontoggle: ev => {
       if (usado) return; if (ev.target.open) { abertos.add(e.id); abertos.delete('-' + e.id); } else { abertos.delete(e.id); abertos.add('-' + e.id); } } },
-      h('summary', {}, h('h2', { id: `h-et-${e.id}`, tabindex: '-1' }, e.nome), selo(c.estado, { atual: 'Agora', passou: 'Passou', parou: 'Parou', futura: 'Depois' }[c.estado]),
+      h('summary', {}, h('h2', { id: `h-et-${e.id}`, tabindex: '-1' }, e.nome), selo(c.estado, { atual: 'Agora', passou: 'Passou', parou: 'Parou', futura: 'Depois' }[c.estado], `selo-et-${e.id}`, `selo-et-${c.estado}`),
         h('span', {}, e.tipo === 'semanas' && e.dur ? `${e.dur} semanas` : ''), h('span', {}, c.ini ? `${dataCurta(c.ini)} a ${dataCurta(c.fim)}` : ''),
         h('span', { class: 'conta' }, `${feitos} de ${valem.length}`, barra(feitos, valem.length))),
       h('div', { class: 'sobre' }, h('p', {}, e.objetivo), e.aviso && h('p', { class: 'aviso' }, e.aviso),
-        h('div', {}, h('h3', {}, 'O que faz parar'), h('ul', {}, e.para.map(x => h('li', {}, x)))),
-        e.caixa ? h('div', {}, h('h3', {}, 'Caixa'), h('p', {}, `${reais(e.caixa)} previstos, ${reais(gastoDe(e.id))} gastos`)) : null),
+        h('div', {}, rotulo(h('h3', {}, 'O que faz parar'), `s-para-${e.id}`, 'O que faz parar', 's-para'), h('ul', {}, e.para.map(x => h('li', {}, x)))),
+        e.caixa ? h('div', {}, rotulo(h('h3', {}, 'Caixa'), `s-caixa-${e.id}`, 'Caixa', 's-caixa-etapa'), h('p', {}, `${reais(e.caixa)} previstos, ${reais(gastoDe(e.id))} gastos`)) : null),
       grupos.map(g => h('section', { class: 'grupo' }, h('h3', {}, g), h('ul', { class: 'tarefas' }, vis.filter(t => (t.grupo || 'Outras') === g).map(t => linhaTarefa(t, cal))))),
       !vis.length && h('p', { class: 'vazio' }, 'Tudo concluído nesta etapa.'),
       h('div', { class: 'botoes' }, h('button', { class: 'texto', type: 'button', onclick: () => abreNova(e.id) }, 'Acrescentar uma tarefa'),
-        semDono(ts, e.id).length > 0 && h('button', { class: 'texto', type: 'button', id: `t-resp-${e.id}`, onclick: () => abreResponsaveis(e.id, `t-resp-${e.id}`, `#h-et-${e.id}`) }, `Escolher responsáveis (${semDono(ts, e.id).length})`)));
+        semDono(ts, e.id).length > 0 && comAjuda(h('button', { class: 'texto', type: 'button', id: `t-resp-${e.id}`, onclick: () => abreResponsaveis(e.id, `t-resp-${e.id}`, `#h-et-${e.id}`) }, `Escolher responsáveis (${semDono(ts, e.id).length})`), `b-resp-${e.id}`, 'b-resp')));
   });
   return h('div', { class: 'miolo' }, cabeca('h1', 'Etapas e tarefas', 's-etapas', { id: 'h-etapas', tabindex: '-1' }),
     h('div', { class: 'filtros' },
@@ -845,7 +848,7 @@ function telaTestes(cal) {
   const cartao = t => {
     const j = julga(t), v = valoresTeste(t), venceu = semMedida(t, cal);
     return h('section', { class: `teste${t.destaque ? ' destaque' : ''}`, id: `teste-${t.id}` },
-      h('header', {}, h('h2', {}, t.nome), venceu ? selo('para', 'Sem medida no prazo') : selo(j.estado, VER[j.estado])),
+      h('header', {}, h('h2', {}, t.nome), venceu ? selo('para', 'Sem medida no prazo', `selo-teste-${t.id}`, 'selo-ver-venceu') : selo(j.estado, VER[j.estado], `selo-teste-${t.id}`, `selo-ver-${j.estado}`)),
       h('p', { class: 'quando' }, t.quando), h('p', {}, t.oque),
       h('div', { class: 'medir' },
         h('div', { class: 'campos' }, t.campos.map(c => campo(c.rot, entrada(`${t.id}-${c.id}`, c, v[c.id], x => grava('medidas', `${t.id}.${c.id}`, { v: x })), c.ajuda))),
@@ -910,7 +913,7 @@ const ESTREGRA = { espera: 'Em espera', ok: 'Sem disparo', disparou: 'Disparou',
 function listaRegras(curta) {
   const e = avaliaRegras();
   return h('ul', { class: `regras${curta ? ' curta' : ''}` }, P.regras.map(g => h('li', { class: e[g.id].estado }, h('div', {}, h('strong', {}, g.nome), !curta && h('span', {}, `${g.condicao}.`), !curta && h('span', { class: 'efeito' }, g.efeito)),
-    h('div', { class: 'est' }, selo(e[g.id].estado, ESTREGRA[e[g.id].estado]), h('small', {}, e[g.id].texto)))));
+    h('div', { class: 'est' }, selo(e[g.id].estado, ESTREGRA[e[g.id].estado], `selo-regra-${g.id}`, `selo-regra-${e[g.id].estado}`), h('small', {}, e[g.id].texto)))));
 }
 function telaOperacao(cal) {
   const s = serie(), R = P.rampa, pares = v => v.map((x, i) => [i + 1, x]), real = k => s.filter(m => m[k] != null).map(m => [m.mes, m[k]]);
@@ -1018,7 +1021,7 @@ function telaPauta(cal) {
       d.riscos.map(r => item(`Risco: ${r.nome} (${r.estado === 'atencao' ? 'atenção' : 'disparou'})`, r.regra)),
       d.semConferir > 0 && item(`${plural(d.semConferir, 'risco está', 'riscos estão')} sem conferência nos últimos 30 dias.`),
       d.semDono > 0 && item(`Falta definir o responsável de ${plural(d.semDono, 'tarefa', 'tarefas')} desta etapa.`)),
-      d.semDono > 0 && h('button', { class: 'so-tela', type: 'button', id: 't-resp-pauta', onclick: () => abreResponsaveis(c.et, 't-resp-pauta', '#h-pauta-decidir') }, 'Escolher responsáveis')),
+      d.semDono > 0 && comAjuda(h('button', { class: 'so-tela', type: 'button', id: 't-resp-pauta', onclick: () => abreResponsaveis(c.et, 't-resp-pauta', '#h-pauta-decidir') }, 'Escolher responsáveis'), 'b-resp-pauta', 'b-resp')),
     parte('Dinheiro', 'dinheiro',
       h('p', {}, `${$$.rot}: ${reais($$.perda)}, de um teto de ${reais($$.teto)}.`),
       $$.falta.length > 0 && h('p', {}, `Sem lançamento, contado pelo previsto: ${$$.falta.map(y => `${y.nome} (${plural(y.falta, 'item', 'itens')})`).join(', ')}.`),
@@ -1028,20 +1031,20 @@ function telaPauta(cal) {
       sub('Pago do próprio bolso, a acertar', $$.bolso.map(b => item(`${nomes([b.id])}: ${reais(b.valor)}`)))),
     parte('Decisões desta reunião', 'hoje', x.hojeDecisoes.length ? h('ul', {}, x.hojeDecisoes.map(decisao)) : vazio('Nenhuma decisão anotada hoje.'),
       h('div', { class: 'botoes so-tela' }, h('button', { type: 'button', id: 't-decisao-pauta', onclick: () => abreDecisao() }, 'Anotar uma decisão'),
-        h('button', { class: 'cheio', type: 'button', id: 't-reuniao', onclick: () => abreReuniao(x.registro) }, x.registro ? 'Mudar o registro da reunião' : 'Registrar a reunião'))));
+        comAjuda(h('button', { class: 'cheio', type: 'button', id: 't-reuniao', onclick: () => abreReuniao(x.registro) }, x.registro ? 'Mudar o registro da reunião' : 'Registrar a reunião'), 'b-reuniao', 'b-reuniao'))));
 }
 
 function telaDiario() {
   // Decisão com data estragada continua na lista, no fim, para dar para corrigir ou apagar.
   const quando = x => ehData(x.data) ? x.data : '', d = vivos('diario').sort((a, b) => quando(a) < quando(b) ? 1 : -1);
   return h('div', { class: 'miolo' }, h('div', { class: 'titulo' }, h('h1', {}, 'Diário'), h('div', { class: 'botoes' }, botaoPauta('t-pauta-diario'), h('button', { class: 'cheio', type: 'button', onclick: () => abreDecisao() }, 'Anotar uma decisão'))),
-    h('section', { class: 'bloco' }, cabeca('h2', 'Decisões', 's-decisoes'), d.length ? h('ul', { class: 'decisoes' }, d.map(x => h('li', {}, h('small', {}, ehData(x.data) ? dataCurta(x.data) : 'sem data'), h('div', {}, ehReuniao(x) && selo('reuniao', 'Reunião'), h('p', {}, x.texto), ehReuniao(x) ? h('small', {}, lista(x.quem) ? `presentes: ${nomes(x.quem)}` : 'presença não anotada') : lista(x.quem) && h('small', {}, nomes(x.quem))), h('button', { class: 'texto', type: 'button', id: `muda-${x.id}`, onclick: () => ehReuniao(x) ? abreReuniao(x) : abreDecisao(x) }, 'Mudar')))) : h('p', { class: 'vazio' }, 'Nenhuma decisão anotada. As decisões de etapa entram aqui sozinhas.')),
+    h('section', { class: 'bloco' }, cabeca('h2', 'Decisões', 's-decisoes'), d.length ? h('ul', { class: 'decisoes' }, d.map(x => h('li', {}, h('small', {}, ehData(x.data) ? dataCurta(x.data) : 'sem data'), h('div', {}, ehReuniao(x) && selo('reuniao', 'Reunião', `selo-reu-${x.id}`, 'selo-reuniao'), h('p', {}, x.texto), ehReuniao(x) ? h('small', {}, lista(x.quem) ? `presentes: ${nomes(x.quem)}` : 'presença não anotada') : lista(x.quem) && h('small', {}, nomes(x.quem))), h('button', { class: 'texto', type: 'button', id: `muda-${x.id}`, onclick: () => ehReuniao(x) ? abreReuniao(x) : abreDecisao(x) }, 'Mudar')))) : h('p', { class: 'vazio' }, 'Nenhuma decisão anotada. As decisões de etapa entram aqui sozinhas.')),
     h('section', { class: 'bloco' }, cabeca('h2', 'Mudanças recentes', 's-mudancas'), listaMudancas(mudancas(30))),
     h('section', { class: 'bloco ajustes' }, cabeca('h2', 'Ajustes', 's-ajustes'),
-      h('p', {}, h('button', { type: 'button', onclick: abreInicio }, 'Data de início'), h('button', { type: 'button', onclick: abreQuem }, 'Quem está usando'),
-        h('button', { type: 'button', onclick: exporta }, 'Exportar o andamento'),
-        h('label', { class: 'botao' }, 'Importar um andamento', h('input', { id: 'importa', type: 'file', accept: '.json,application/json', onchange: importa })),
-        LOCAL ? h('button', { type: 'button', onclick: apagaTudo }, 'Apagar tudo') : h('button', { type: 'button', onclick: sai }, 'Sair')),
+      h('p', {}, comAjuda(h('button', { type: 'button', id: 't-inicio-ajustes', onclick: abreInicio }, 'Data de início'), 'b-inicio', 'b-inicio'), h('button', { type: 'button', onclick: abreQuem }, 'Quem está usando'),
+        comAjuda(h('button', { type: 'button', id: 't-exporta', onclick: exporta }, 'Exportar o andamento'), 'b-exporta', 'b-exporta'),
+        comAjuda(h('label', { class: 'botao' }, 'Importar um andamento', h('input', { id: 'importa', type: 'file', accept: '.json,application/json', onchange: importa })), 'b-importa', 'b-importa'),
+        LOCAL ? comAjuda(h('button', { type: 'button', id: 't-apaga', onclick: apagaTudo }, 'Apagar tudo'), 'b-apaga', 'b-apaga') : h('button', { type: 'button', onclick: sai }, 'Sair')),
       h('p', { class: 'vazio' }, LOCAL ? 'Versão local: o andamento fica só neste navegador. Exporte de vez em quando e importe em outro aparelho; o painel junta os dois e fica com a mudança mais recente de cada campo.'
         : 'O andamento fica no repositório privado. Cada salvamento vira um registro com data e autor.'),
       !LOCAL && h('p', {}, h('a', { id: 't-guia', href: `https://github.com/${conexao.repo}#readme`, target: '_blank', rel: 'noopener noreferrer' }, 'Guia dos sócios (abre o GitHub em outra aba)'))));
