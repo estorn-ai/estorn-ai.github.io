@@ -261,8 +261,23 @@ function aConfirmar(linhas, abertura) {
 function une(base) {
   const x = A.tarefas[base.id] || {}, minha = lista(x.quem);
   return { ...base, s: x.s || 'fazer', res: x.res, feitoEm: x.feitoEm, nota: x.nota, prova: x.prova, prazoNovo: x.prazo,
-    quem: minha || base.quem, quemMudou: !!minha, puxa: x.puxa ?? null, ...donoDe(base, x) };
+    quem: minha || base.quem, quemMudou: !!minha, puxa: x.puxa ?? null, espera: typeof x.espera === 'string' && x.espera ? x.espera : null, ...donoDe(base, x) };
 }
+// Uma tarefa pode esperar outra. Enquanto a outra está aberta, esta aparece como "espera"; quando a outra é concluída e
+// esta ainda não começou, aparece como "liberada". Tarefa apagada, ela mesma ou em roda não prende ninguém.
+function esperada(t) {
+  if (!t?.espera || t.espera === t.id) return null;
+  const o = tarefa(t.espera);
+  return o && !o.apagado && !emRoda(t.id, o.id) ? o : null;
+}
+// De `de`, seguindo o que cada tarefa espera, chega-se a `ate`?
+function emRoda(ate, de) {
+  const vistos = new Set();
+  for (let id = de; id && !vistos.has(id); id = A.tarefas[id]?.espera) { if (id === ate) return true; vistos.add(id); }
+  return false;
+}
+const presaPor = t => { const o = !fechada(t) && esperada(t); return o && !fechada(o) ? o : null; };
+const liberadaPor = t => { const o = t.s === 'fazer' && esperada(t); return o && o.s === 'feito' ? o : null; };
 const todas = () => [...P.tarefas, ...vivos('extras').map(x => ({ ...x, extra: true }))].map(une);
 
 function calendario() {
@@ -493,7 +508,7 @@ function quemFaz(t) {
 }
 const semDono = (ts, et) => ts.filter(t => t.et === et && !t.decide && !t.dono && !fechada(t));
 function linhaTarefa(t, cal, curta) {
-  const p = prazo(t, cal), tarde = atrasada(t, cal);
+  const p = prazo(t, cal), tarde = atrasada(t, cal), presa = presaPor(t), livre = liberadaPor(t);
   return h('li', { class: `tarefa s-${t.s}${t.decide ? ' decide' : ''}` },
     t.decide
       ? h('button', { class: 'marca', type: 'button', id: `feito-${t.id}`, 'aria-label': `Registrar a decisão: ${t.titulo}`, onclick: () => abreTarefa(t.id) }, h('span', {}))
@@ -506,6 +521,8 @@ function linhaTarefa(t, cal, curta) {
         t.s !== 'fazer' && t.s !== 'feito' && selo(t.s, SIT.find(x => x[0] === t.s)[1], `selo-s-${t.id}`, `selo-${t.s}`),
         t.decide && t.s === 'feito' && selo(t.res === 'para' ? 'para' : 'segue', t.res === 'para' ? 'Parou' : 'Segue', `selo-res-${t.id}`, t.res === 'para' ? 'selo-dec-para' : 'selo-dec-segue'),
         t.trava && selo('trava', 'Condição para seguir', `selo-trava-${t.id}`, 'selo-trava'),
+        presa && [selo('cinza', 'Espera', `selo-esp-${t.id}`, 'selo-espera'), h('span', {}, `${presa.titulo}${presa.dono ? `, com ${nomes([presa.dono])}` : ''}`)],
+        livre && [selo('segue', 'Liberada', `selo-lib-${t.id}`, 'selo-liberada'), h('span', {}, `${livre.titulo}: concluída${ehData(livre.feitoEm) ? ` em ${dataCurta(livre.feitoEm)}` : ''}`)],
         quemFaz(t),
         !curta && t.fonte && h('span', {}, fonteDe(t.fonte)),
         t.nota && h('span', { class: 'nota' }, t.nota),
@@ -552,12 +569,14 @@ function trilhoMeses(cal) {
 }
 
 // Os campos mudados por último, quando a situação não foi um deles: "anotação e prazo".
-const CAMPOS = { nota: 'anotação', prazo: 'prazo', puxa: 'responsável', quem: 'participantes', prova: 'endereço da prova' };
+const CAMPOS = { nota: 'anotação', prazo: 'prazo', puxa: 'responsável', quem: 'participantes', prova: 'endereço da prova', espera: 'tarefa que espera' };
 const mudou = x => { const k = Object.keys(x.t || {}).filter(c => x.t[c] === x.em); return k.includes('s') ? '' : k.filter(c => CAMPOS[c]).map(c => CAMPOS[c]).join(', ').replace(/, ([^,]*)$/, ' e $1'); };
 function mudancas(n) {   // sem n, todas
-  const r = [];
+  const r = [], soltas = {};   // tarefa concluída → títulos das que esperavam por ela e ainda não começaram
+  for (const t of todas()) { const o = liberadaPor(t); if (o) (soltas[o.id] ||= []).push(t.titulo); }
   const diz = {
-    tarefas: (id, x) => { const t = tarefa(id); return t && `${t.titulo}: ${mudou(x) || (SIT.find(s => s[0] === (x.s || 'fazer')) || ['', ''])[1].toLowerCase()}`; },
+    tarefas: (id, x) => { const t = tarefa(id), l = x.s === 'feito' && x.t?.s === x.em ? soltas[id] : null;
+      return t && `${t.titulo}: ${mudou(x) || (SIT.find(s => s[0] === (x.s || 'fazer')) || ['', ''])[1].toLowerCase()}${l ? `; libera ${l.join(', ')}` : ''}`; },
     extras: (id, x) => `Tarefa ${x.apagado ? 'apagada' : 'criada'}: ${x.titulo}`,
     medidas: id => { const [a, b] = id.split('.'), t = P.testes.find(x => x.id === a), c = t?.campos.find(x => x.id === b); return c && `${t.nome}: ${c.rot.toLowerCase()}`; },
     tecnicos: (id, x) => `Teste técnico ${id.toUpperCase()}: ${mudou(x) || { ok: 'respondido', falhou: 'deu errado', andando: 'em teste' }[x.s] || 'a fazer'}`,
@@ -697,7 +716,7 @@ function pauta(cal, hojeIso) {
 
   const presas = ts.filter(t => !fechada(t) && (atrasada(t, cal) || t.s === 'parado')).sort((a, b) => ordem(a, cal) < ordem(b, cal) ? -1 : 1);
   const grupo = (dono, meus) => ({ dono, tarefas: meus.map(t => { const data = prazo(t, cal).data, parada = t.s === 'parado';
-    return { id: t.id, titulo: t.titulo, data, dias: atrasada(t, cal) ? diasEntre(data, hojeIso) : 0, parada, nota: parada && t.nota ? String(t.nota) : '' }; }) });
+    return { id: t.id, titulo: t.titulo, data, dias: atrasada(t, cal) ? diasEntre(data, hojeIso) : 0, parada, nota: parada && t.nota ? String(t.nota) : '', espera: presaPor(t)?.titulo || '' }; }) });
   // dono: null = sem responsável; 'todos' = decisão de etapa.
   const atraso = { semData: !A.config.inicio?.v, grupos: [grupo(null, presas.filter(t => !t.decide && !t.dono)), ...P.pessoas.filter(p => p.socio).map(p => grupo(p.id, presas.filter(t => t.dono === p.id))),
     grupo('todos', presas.filter(t => t.decide))].filter(g => g.tarefas.length) };
@@ -960,10 +979,17 @@ function telaRiscos() {
         h('span', { class: semConferir(r) ? 'tarde' : '' }, x.visto ? `Conferido em ${dataCurta(x.visto)}` : 'Nunca conferido'))); })));
 }
 
+// Tarefas abertas até a etapa atual, por responsável; a última linha é a das sem responsável. Decisão de etapa fica fora.
+function carga(cal, ts = todas()) {
+  const ab = ts.filter(t => !fechada(t) && !t.decide && cal[t.et] && cal[t.et].estado !== 'futura');
+  const linha = (id, meus) => ({ id, resp: meus.length, atrasadas: meus.filter(t => atrasada(t, cal)).length, paradas: meus.filter(t => t.s === 'parado').length, esperam: meus.filter(t => presaPor(t)).length,
+    participa: id ? ab.filter(t => t.dono !== id && t.envolvidos.includes(id)).length : null });
+  return [...P.pessoas.filter(p => p.socio).map(p => linha(p.id, ab.filter(t => t.dono === p.id))), linha(null, ab.filter(t => !t.dono))];
+}
 function telaSocios(cal) {
   const soc = gente().filter(p => p.socio), ini = A.config.inicio?.v, m = ini && ini <= hoje() ? mesesEntre(ini, hoje()) : null, q = quotas(m), ts = todas();
   const agora = new Date(), tri = Math.floor(agora.getMonth() / 3), chaves = [0, 1, 2].map(i => `${agora.getFullYear()}-${doisD(tri * 3 + i + 1)}`), meta = P.horas.semana * 13 * P.horas.minimo;
-  const horas = Object.keys(A.horas).sort().reverse(), D = P.quotas;
+  const horas = Object.keys(A.horas).sort().reverse(), D = P.quotas, horasDe = id => chaves.reduce((s, k) => s + (A.horas[k]?.[id] || 0), 0);
   return h('div', { class: 'miolo' }, h('div', { class: 'titulo' }, cabeca('h1', 'Sócios', 's-socios'),
       h('div', { class: 'botoes' }, h('button', { type: 'button', onclick: abreNomes }, P.pessoas.some(p => nomeDado(p.id)) ? 'Mudar nomes' : 'Dar nomes'), h('button', { class: 'cheio', type: 'button', onclick: () => abreHoras(hoje().slice(0, 7)) }, 'Lançar horas do mês'))),
     h('div', { class: 'socios' }, soc.map(p => { const f = chaves.reduce((s, k) => s + (A.horas[k]?.[p.id] || 0), 0), ab = ts.filter(t => !fechada(t) && t.et === cal.atual), puxa = ab.filter(t => t.dono === p.id).length, mais = ab.filter(t => t.dono !== p.id && t.envolvidos.includes(p.id)).length;
@@ -973,6 +999,12 @@ function telaSocios(cal) {
       return h('section', {}, h('h2', {}, p.nome), h('p', {}, p.nome !== p.rotulo && h('strong', {}, p.rotulo), p.papel), h('p', { class: 'grande' }, `${num(f)} h`, h('small', {}, `no trimestre; o mínimo é ${num(meta)} h`)), barra(f, meta, f >= meta ? 'cheia' : ''),
         linha(puxa, 'texto', `socio-resp-${p.id}`, p.id, `Responsável por ${plural(puxa, 'tarefa', 'tarefas')} nesta etapa`),
         linha(mais, 'texto menor', `socio-part-${p.id}`, `p:${p.id}`, `Participa de mais ${mais} nesta etapa`)); })),
+    h('section', { class: 'bloco' }, cabeca('h2', 'Carga de cada sócio', 's-carga'), h('div', { class: 'rolo' }, h('table', { class: 'carga' },
+      h('thead', {}, h('tr', {}, ['Sócio', 'Responsável', 'Atrasadas', 'Paradas', 'Esperam outra', 'Participa', 'Horas no trimestre'].map(x => h('th', { scope: 'col' }, x)))),
+      h('tbody', {}, carga(cal, ts).map(c => h('tr', {}, h('th', { scope: 'row' }, c.id ? pessoa(c.id).curto : 'Sem responsável'),
+        [c.resp, c.atrasadas, c.paradas, c.esperam, c.participa].map((v, i) => h('td', { class: i === 1 && v > 0 ? 'tarde' : '' }, v == null ? '' : num(v))),
+        h('td', {}, c.id ? `${num(horasDe(c.id))} de ${num(meta)} h` : '')))))),
+      h('p', { class: 'vazio' }, 'Tarefas abertas até a etapa atual. Decisão de etapa é de todos e não entra na conta.')),
     h('section', { class: 'bloco' }, cabeca('h2', 'Quotas já firmadas', 's-quotas'), h('p', { class: 'grande' }, `${num(q, q % 1 ? 2 : 0)}%`, h('small', {}, `das quotas de cada sócio${m == null ? '; conta a partir da data de início' : `, no mês ${m} do calendário`}`)),
       h('div', { class: 'escala firma' }, h('i', { est: { width: `${q}%` } }), [D.inicial, D.limite].map(x => h('b', { est: { left: `${x}%` } }))),
       h('ul', { class: 'marcosq' }, [[D.carencia, `${D.inicial}% de uma vez`], [D.carencia + (D.limite - D.inicial) / D.mensal, `${D.limite}%, a ${num(D.mensal, 2)}% por mês`], [D.final, D.finalTexto]].map(([a, b]) => h('li', { class: m >= a ? 'foi' : '' }, h('b', {}, `Mês ${a}`), ` ${b}`, ini && h('small', {}, dataCurta(maisMeses(ini, a)))))), h('p', {}, D.nota)),
@@ -982,7 +1014,8 @@ function telaSocios(cal) {
 
 // A pauta não é uma nona aba: abre por botão, tem só texto na lista (para o papel) e os botões ficam fora dela.
 const botaoAssunto = (id, classe) => h('button', { class: classe, type: 'button', id, onclick: () => abreAssunto() }, 'Acrescentar assunto à pauta');
-const botaoPauta = (id, classe) => h('button', { class: classe, type: 'button', id, onclick: () => vai('pauta', '#h-pauta') }, 'Pauta da reunião');
+const botaoPauta = (id, classe) => { const n = assuntos().filter(x => !ehData(x.tratado)).length;
+  return h('button', { class: classe, type: 'button', id, onclick: () => vai('pauta', '#h-pauta') }, n ? `Pauta da reunião (${plural(n, 'assunto', 'assuntos')})` : 'Pauta da reunião'); };
 // Voltar devolve o foco ao botão que abriu a pauta.
 function voltaDaPauta() {
   const para = veio || 'diario';
@@ -1021,7 +1054,7 @@ function telaPauta(cal) {
       sub('Testes técnicos', f.tecnicos.map(k => item(`${k.cod} ${k.nome}: ${RESPOSTA[k.s] || k.s}`)))]),
     parte('Atrasado e parado', 'atraso',
       x.atraso.grupos.length ? x.atraso.grupos.map(g => sub(g.dono === null ? 'Sem responsável' : g.dono === 'todos' ? 'Todos os sócios' : nomes([g.dono]), g.tarefas.map(t =>
-        item(t.titulo, [t.parada && 'Parada', t.data && `prazo ${dataCurta(t.data)}`, t.dias > 0 && plural(t.dias, 'dia de atraso', 'dias de atraso')].filter(Boolean).join(' · '), t.nota))))
+        item(t.titulo, [t.parada && 'Parada', t.data && `prazo ${dataCurta(t.data)}`, t.dias > 0 && plural(t.dias, 'dia de atraso', 'dias de atraso')].filter(Boolean).join(' · '), t.espera && `Espera: ${t.espera}`, t.nota))))
         : vazio(x.atraso.semData ? 'Sem data de início, as tarefas ainda não têm prazo.' : 'Nenhuma tarefa atrasada ou parada.')),
     parte(c.meses ? 'Regras da operação' : 'Condições da etapa', 'cond',
       c.meses ? h('ul', {}, c.regras.map(g => item(`${g.nome}: ${ESTREGRA[g.estado]}`, g.texto)))
@@ -1140,17 +1173,20 @@ function abreTarefa(id) {
     h('div', { class: 'dupla' }, campo(t.decide ? 'Data da decisão' : 'Concluída em', h('input', { type: 'date', name: 'feitoEm', id: 'd-feito', valor: t.feitoEm || '' }), null, t.decide ? 'd-decisao' : 'd-feito'), campo('Prazo próprio', h('input', { type: 'date', name: 'prazo', id: 'd-prazo', valor: t.prazoNovo || '' }), 'Vazio usa o prazo do painel.')),
     !t.decide && campoLider('d-puxa', t.dono || '', !socioUnico(t.quem), t.sugere && `Sugestão do painel: ${pessoa(t.sugere).curto}.`),
     marcas('quem', gente(), t.quem, t.decide ? 'd-quem-dec' : 'd-quem', t.decide ? 'Quem decide' : 'Quem mais participa'),
+    !t.decide && campo('Espera por', h('select', { name: 'espera', id: 'd-espera' }, h('option', { value: '' }, 'Nenhuma tarefa'),
+      P.etapas.map(g => { const l = todas().filter(o => o.et === g.id && o.id !== id && !o.decide && (o.id === t.espera || (!fechada(o) && !emRoda(id, o.id)))); return l.length > 0 && h('optgroup', { label: g.nome }, opcoes(l.map(o => [o.id, o.titulo]), t.espera)); })),
+      'Se esta só anda depois de outra. O painel avisa quando a outra for concluída.'),
     campo('Anotação', h('textarea', { name: 'nota', id: 'd-nota', rows: 3 }, t.nota || '')),
     campo('Endereço da prova', h('input', { type: 'url', name: 'prova', id: 'd-prova', placeholder: 'https://', pattern: 'https://.*', valor: t.prova || '' }), 'Parecer, resposta, proposta, planilha.'),
   ], f => {
     const quem = f.getAll('quem'), padrao = (P.tarefas.find(x => x.id === id) || A.extras[id]).quem;
     const escolha = escolhaDaTarefa(lista(padrao) || [], guardado, f.get('puxa') || '', quem);
-    const x = { nota: f.get('nota').trim(), prova: f.get('prova').trim(), prazo: f.get('prazo') || null, quem: escolha.quem, ...(!t.decide && { puxa: escolha.puxa }) };
+    const x = { nota: f.get('nota').trim(), prova: f.get('prova').trim(), prazo: f.get('prazo') || null, quem: escolha.quem, ...(!t.decide && { puxa: escolha.puxa, espera: f.get('espera') || null }) };
     if (t.decide) { x.res = f.get('res') || null; x.s = x.res ? 'feito' : 'fazer'; } else x.s = f.get('s');
     x.feitoEm = x.s === 'feito' ? f.get('feitoEm') || hoje() : null;
     if (t.decide && x.res && (t.s !== 'feito' || t.res !== x.res)) grava('diario', novoId(), { data: x.feitoEm, quem: quem.length ? quem : t.quem,
       texto: `${e.nome}: ${x.res === 'para' ? 'parar aqui' : 'seguir para a próxima etapa'}${x.res === 'segue' && abertas.length ? `, com ${plural(abertas.length, 'condição aberta', 'condições abertas')}` : ''}.${x.nota ? ' ' + x.nota : ''}` });
-    grava('tarefas', id, x, { nota: t.nota, prova: t.prova, prazo: t.prazoNovo, ...guardado, s: t.s, res: t.res, feitoEm: t.feitoEm });
+    grava('tarefas', id, x, { nota: t.nota, prova: t.prova, prazo: t.prazoNovo, ...guardado, espera: t.espera, s: t.s, res: t.res, feitoEm: t.feitoEm });
   }, apaga);
   escondeLider();
 }
@@ -1473,6 +1509,6 @@ async function comeca() {
   try { await conecta(); } catch (e) { conexao = null; entradaChave(e.message); }
 }
 
-if (typeof globalThis.__testePainel === 'function') globalThis.__testePainel({ poe: (p, a) => { P = p; A = a || vazio(); }, julga, serie, avaliaRegras, quotas, junta, muda, custoDe, posicaoDinheiro, lerNumero, calendario, conta, vazio, maisMeses, mesesEntre, limite, semMedida, condicoes, mudancas, espera, prazo, atrasada, tarefa, visita, ultimaDeCada, donoDe, escolhaDaTarefa, aConfirmar, ultimaReuniao, retrato, desde, registroReuniao, anotacaoDe, pauta, semPagador, semRecibo, doBolso, semConferir });
+if (typeof globalThis.__testePainel === 'function') globalThis.__testePainel({ poe: (p, a) => { P = p; A = a || vazio(); }, julga, serie, avaliaRegras, quotas, junta, muda, custoDe, posicaoDinheiro, lerNumero, calendario, conta, vazio, maisMeses, mesesEntre, limite, semMedida, condicoes, mudancas, espera, prazo, atrasada, tarefa, visita, ultimaDeCada, donoDe, escolhaDaTarefa, aConfirmar, ultimaReuniao, retrato, desde, registroReuniao, anotacaoDe, pauta, semPagador, semRecibo, doBolso, semConferir, presaPor, liberadaPor, emRoda, carga, todas });
 else comeca().catch(erroGeral);
 })();
