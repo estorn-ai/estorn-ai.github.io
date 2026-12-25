@@ -192,6 +192,7 @@ dialog form { display: grid; gap: 16px; } .dupla { display: grid; grid-template-
 dialog { scroll-padding-bottom: 96px; } fieldset.resps { flex-direction: column; flex-wrap: nowrap; gap: 0; } .resps legend { margin-bottom: 8px; }
 .linha-resp { display: grid; gap: 4px; padding-block: 12px; border-top: 1px solid var(--fio); } .resps .linha-resp > label { display: block; min-height: 0; font-weight: 600; line-height: 1.3; }
 .porta { max-width: 520px; margin: 0 auto; padding: 48px 20px; } .porta form { display: grid; gap: 18px; } .porta .cheio { justify-self: start; }
+.instalar { display: grid; gap: 6px; justify-items: start; margin-top: 28px; } .passos { display: grid; gap: 14px; } .passos ol { display: grid; gap: 10px; padding-left: 24px; list-style: decimal; } .passos b { font-weight: 650; }
 .ajuda { margin-top: 40px; border-block: 1px solid var(--fio); } .ajuda ol { display: grid; gap: 10px; padding: 4px 0 14px 24px; list-style: decimal; } .ajuda p { padding-bottom: 18px; } .ajuda b { font-weight: 650; overflow-wrap: anywhere; }
 #recado { display: flex; align-items: center; justify-content: space-between; gap: 6px 16px; position: fixed; inset: auto 16px 16px; max-width: 560px; margin-inline: auto; padding: 12px 16px; border-radius: 6px; background: var(--tinta); color: var(--fundo); visibility: hidden; opacity: 0; transition: opacity .15s; } #recado.visivel { visibility: visible; opacity: 1; } #recado span { overflow-wrap: anywhere; } #recado button { flex: none; background: none; border-color: currentColor; font-weight: 600; }
 

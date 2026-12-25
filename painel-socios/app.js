@@ -1044,6 +1044,7 @@ function telaDiario() {
       h('p', {}, comAjuda(h('button', { type: 'button', id: 't-inicio-ajustes', onclick: abreInicio }, 'Data de início'), 'b-inicio', 'b-inicio'), h('button', { type: 'button', onclick: abreQuem }, 'Quem está usando'),
         comAjuda(h('button', { type: 'button', id: 't-exporta', onclick: exporta }, 'Exportar o andamento'), 'b-exporta', 'b-exporta'),
         comAjuda(h('label', { class: 'botao' }, 'Importar um andamento', h('input', { id: 'importa', type: 'file', accept: '.json,application/json', onchange: importa })), 'b-importa', 'b-importa'),
+        botaoInstala('t-instala'),
         LOCAL ? comAjuda(h('button', { type: 'button', id: 't-apaga', onclick: apagaTudo }, 'Apagar tudo'), 'b-apaga', 'b-apaga') : h('button', { type: 'button', onclick: sai }, 'Sair')),
       h('p', { class: 'vazio' }, LOCAL ? 'Versão local: o andamento fica só neste navegador. Exporte de vez em quando e importe em outro aparelho; o painel junta os dois e fica com a mudança mais recente de cada campo.'
         : 'O andamento fica no repositório privado. Cada salvamento vira um registro com data e autor.'),
@@ -1055,9 +1056,9 @@ const recusa = (el, msg) => { el.setCustomValidity(msg); el.reportValidity(); el
 const SONUMEROS = 'Use só números, como 1.234,50.';
 function abre(titulo, corpo, salvar, extra, rotulo = 'Salvar', classe = 'cheio') {
   const d = $('#caixa');
-  d.replaceChildren(h('form', { method: 'dialog', onsubmit: ev => { ev.preventDefault(); if (salvar(new FormData(ev.target), ev.target) !== false) d.close(); } },
+  d.replaceChildren(h('form', { method: 'dialog', onsubmit: ev => { ev.preventDefault(); if (!salvar || salvar(new FormData(ev.target), ev.target) !== false) d.close(); } },
     h('h2', { id: 'caixa-titulo' }, titulo), corpo,
-    h('div', { class: 'pe' }, extra, h('button', { type: 'button', onclick: () => d.close() }, 'Cancelar'), h('button', { class: classe, type: 'submit' }, rotulo))));
+    h('div', { class: 'pe' }, extra, h('button', { type: 'button', onclick: () => d.close() }, salvar ? 'Cancelar' : 'Fechar'), salvar && h('button', { class: classe, type: 'submit' }, rotulo))));
   if (!d.open) { d.showModal(); $('input, select, textarea', d)?.focus(); }   // no primeiro campo, e não no "?" que vem antes dele
 }
 const botaoApagar = (col, id, dito) => h('button', { class: 'texto perigo', type: 'button', onclick: () => { $('#caixa').close(); comVolta(col, id, { apagado: true }, dito); } }, 'Apagar');
@@ -1347,7 +1348,36 @@ function ajudaChave() {
     h('summary', {}, h('h2', {}, 'Não tem a chave? Veja como criar')), h('ol', {}, passos.map(x => h('li', {}, x))),
     h('p', {}, 'Quem tem a chave lê e muda os dados do painel. Não a mande por mensagem. Se ela vazar, apague-a no GitHub e crie outra.'));
 }
+// Instalar no celular. O Chrome do Android avisa quando aceita instalar a página, e aí o botão abre o convite dele. Sem o
+// aviso (iPhone, outros navegadores, primeiro meio minuto de uso), o botão mostra o caminho pelo menu do navegador. Só
+// aparece em aparelho de toque, e some no painel já instalado.
+let convite = null, instalou = false;
+const instalado = () => instalou || matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+const daApple = () => /iPhone|iPad|iPod/.test(navigator.userAgent) || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
+// Celular com caneta pode se dizer aparelho de ponteiro fino: aí vale o nome do sistema.
+const deToque = () => matchMedia('(pointer: coarse)').matches || /Android|iPhone|iPad|iPod/.test(navigator.userAgent);
+const botaoInstala = id => !LOCAL && !instalado() && deToque()
+  && h('button', { type: 'button', id, class: 'instala', onclick: instala }, 'Instalar no celular');
+async function instala() {
+  if (convite) {
+    const c = convite; convite = null;   // o convite vale uma vez só
+    try { await c.prompt(); await c.userChoice; } catch { /* o navegador desistiu do convite */ }
+    return;
+  }
+  const b = x => h('b', {}, x), passos = daApple() ? [
+    ['Toque em ', b('Compartilhar'), ': o quadrado com a seta para cima. Se ele não estiver à vista, toque antes nos três pontos ao lado do endereço.'],
+    ['Role a lista e toque em ', b('Adicionar à Tela de Início'), '.'],
+    ['Deixe ligada a opção ', b('Abrir como App da Web'), ', se ela aparecer, e toque em ', b('Adicionar'), '.'],
+  ] : [
+    ['Abra o menu do navegador: os três pontos ou os três traços.'],
+    ['Toque em ', b('Adicionar à tela inicial'), ', ', b('Instalar app'), ' ou ', b('Instalar e criar atalho'), '. O nome muda com o navegador e a versão; no da Samsung, é ', b('Adicionar página a'), ' e depois ', b('Tela inicial'), '.'],
+    ['Se o navegador perguntar, escolha ', b('Instalar'), ', e não o atalho, e confirme.'],
+  ];
+  abre('Instalar no celular', h('div', { class: 'passos' }, h('ol', {}, passos.map(x => h('li', {}, x))),
+    h('p', {}, 'O painel passa a abrir pelo ícone, em tela própria. A chave de acesso continua sendo pedida quando ele é fechado e aberto de novo.')));
+}
 function entradaChave(erro) {
+  const instalar = botaoInstala('t-instala-porta');
   poeTela(h('main', { class: 'porta' }, h('form', { onsubmit: async ev => {
     ev.preventDefault(); const f = new FormData(ev.target), b = $('button', ev.target);
     const nova = { repo: f.get('repo').trim().replace(/^https:\/\/github\.com\//, '').replace(/\/$/, ''), chave: f.get('chave').trim() };
@@ -1358,7 +1388,8 @@ function entradaChave(erro) {
   } }, h('h1', {}, 'Painel'), h('p', {}, 'Os dados ficam num repositório privado do GitHub. Entre com a sua chave de acesso a ele.'), erro && h('p', { class: 'aviso', role: 'alert' }, erro),
   campo('Repositório', h('input', { name: 'repo', id: 'p-repo', required: true, autocomplete: 'off', spellcheck: 'false', placeholder: 'dono/nome', valor: guarda.ler('painel.repo') || repoDaPagina() })),
   campo('Chave de acesso', h('input', { name: 'chave', id: 'p-chave', type: 'password', required: true, autocomplete: 'off' }), 'Só vai para o GitHub e some ao fechar a aba. Guarde-a num gerenciador de senhas e cole aqui; não a salve no navegador.'),
-  h('button', { class: 'cheio', type: 'submit' }, 'Entrar')), ajudaChave()));
+  h('button', { class: 'cheio', type: 'submit' }, 'Entrar')),
+  instalar && h('p', { class: 'instalar' }, instalar, h('small', {}, 'Põe o painel na tela inicial do aparelho, com ícone próprio.')), ajudaChave()));
 }
 async function conecta() {
   const plano = await lePlano();
@@ -1384,6 +1415,12 @@ async function comeca() {
   let larg = innerWidth, r = 0;
   addEventListener('resize', () => { if (innerWidth !== larg) { larg = innerWidth; clearTimeout(r); r = setTimeout(desenha, 150); } });
   addEventListener('beforeunload', ev => { if (!LOCAL && sujo) ev.preventDefault(); });
+  addEventListener('beforeinstallprompt', ev => { ev.preventDefault(); convite = ev; });
+  addEventListener('appinstalled', () => {
+    convite = null; instalou = true;
+    for (const b of document.querySelectorAll('.instala')) (b.closest('.instalar') || b).hidden = true;
+    recado('Painel instalado. Abra pelo ícone na tela inicial.');
+  });
   document.addEventListener('visibilitychange', atualiza); setInterval(atualiza, 120000);
   if (LOCAL) {
     P = JSON.parse(embutido.textContent); vesteAba();
