@@ -185,6 +185,7 @@ figcaption { font-weight: 650; margin-bottom: 8px; } svg { display: block; } svg
 .pauta h3 { margin-top: 14px; } .pauta ul { margin-top: 4px; } .pauta li { padding-block: 7px; border-top: 1px solid var(--fio); overflow-wrap: anywhere; } .pauta li > span, .pauta li > small { display: block; max-width: 80ch; white-space: pre-line; }
 .pauta li > .botoes { display: flex; align-items: center; gap: 4px 18px; margin-top: 6px; } .citado { padding-inline-start: 12px; border-inline-start: 3px solid var(--fio); white-space: pre-line; overflow-wrap: anywhere; }
 .carga td, .carga th { text-align: end; white-space: nowrap; } .carga th:first-child { text-align: start; } .carga + .vazio, .rolo + .vazio { margin-top: 8px; }
+.tarefa.livre { background: light-dark(#eefaf3, #0f2f25); border-radius: 6px; } .aviso-livre { margin-bottom: 12px; color: var(--bom); font-weight: 600; }
 .par { display: flex; flex-wrap: wrap; gap: 0 22px; }
 .pauta section > p { max-width: 80ch; margin-block: 4px; } .pauta section > button, .pauta section > .botoes { margin-top: 12px; }
 
@@ -218,7 +219,7 @@ dialog { scroll-padding-bottom: 96px; } fieldset.resps { flex-direction: column;
   .regras li, .regras.curta li { grid-template-columns: minmax(0, 1fr); } .regras .est { text-align: start; } .tecnicos li { grid-template-columns: 40px minmax(0, 1fr); } .tecnicos select, .tecnicos button { grid-column: 2; }
   .mapa { grid-template-columns: 90px repeat(4, minmax(0, 1fr)); font-size: 13px; gap: 3px; } .calor { padding: 3px; gap: 3px; justify-content: center; } .aportes li { grid-template-columns: minmax(0, 1fr) auto; } .aportes .barra { grid-column: 1 / -1; grid-row: 2; } .lanc li { grid-template-columns: minmax(0, 1fr) auto; padding-block: 8px; gap: 2px 12px; } .decisoes li { grid-template-columns: minmax(0, 1fr); gap: 2px; } .mudancas li { display: block; } .mudancas small { display: block; text-align: start; }
   .acoes .campo { width: 100%; } th, td { padding-inline: 7px; font-size: 14px; }
-  dialog { padding-inline: 16px; } dialog .pe { gap: 8px; margin-inline: -16px; padding-inline: 16px; } dialog .pe button { padding-inline: 10px; } dialog .pe button[type=button]:not(.perigo) { flex: none; }
+  dialog { padding-inline: 16px; } dialog .pe { flex-wrap: wrap; gap: 8px; margin-inline: -16px; padding-inline: 16px; } dialog .pe button { padding-inline: 10px; } dialog .pe button[type=button]:not(.perigo) { flex: none; }
 }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
 /* Papel: sempre claro, mesmo com o aparelho no escuro, e sem o que só serve na tela. Os botões das outras telas ficam,
