@@ -566,6 +566,7 @@ function mudancas(n) {   // sem n, todas
     riscos: id => { const k = P.riscos.find(x => x.id === id); return k && `Risco: ${k.nome}`; },
     horas: id => `Horas de ${rotMes(id)}`,
     diario: (id, x) => {
+      if (ehAssunto(x)) return `Assunto ${x.apagado ? 'apagado' : ehData(x.tratado) ? 'tratado' : 'para a reunião'}: ${x.texto}`;
       if (!ehReuniao(x)) return `Decisão ${x.apagado ? 'apagada' : 'anotada'}: ${x.texto}`;
       if (x.apagado) return 'Registro de reunião apagado';
       // Tirar o retrato de uma reunião antiga não é novidade para ninguém.
@@ -627,7 +628,12 @@ function medidorTeto(cal) {
 /* ---------------------------------------------------------------- reunião */
 // A reunião é um item do diário com identificador pela data: dois sócios que registram a mesma juntam num só.
 const ehReuniao = x => x?.reuniao === true;
-const decisoes = () => vivos('diario').filter(x => !ehReuniao(x));
+// O assunto que um sócio propõe para a reunião também é um item do diário. Fica na pauta até ser tratado; tratado, aparece
+// na pauta desse dia e segue no Diário.
+const ehAssunto = x => x?.assunto === true && !ehReuniao(x);
+const assuntos = () => vivos('diario').filter(ehAssunto).sort((a, b) => { const p = x => ehData(x.data) ? x.data : ''; return p(a) < p(b) ? -1 : p(a) > p(b) ? 1 : a.id < b.id ? -1 : 1; });
+const umAssunto = id => assuntos().find(x => x.id === id) || null;
+const decisoes = () => vivos('diario').filter(x => !ehReuniao(x) && !ehAssunto(x));
 const reunioes = () => vivos('diario').filter(x => ehReuniao(x) && ehData(x.data)).sort((a, b) => a.data < b.data ? 1 : -1);
 // A de hoje não conta, para a pauta não se esvaziar no meio da reunião.
 const ultimaReuniao = hojeIso => reunioes().find(x => x.data < hojeIso) || null;
@@ -677,7 +683,7 @@ function registroReuniao({ data, quem, nota }, hojeIso, existente) {   // existe
     .map(x => x.id).filter(i => (i === id ? vale && ja : A.diario[i]).visto);
   return { id, reg, limpar };
 }
-// Os dados das seis partes da pauta; a tela só desenha. As regras são as mesmas das outras telas, que contam a partir de hoje.
+// Os dados das partes da pauta; a tela só desenha. As regras são as mesmas das outras telas, que contam a partir de hoje.
 function pauta(cal, hojeIso) {
   const ref = ultimaReuniao(hojeIso), novo = desde(ref, hojeIso), ts = todas(), e = etapa(cal.atual), meses = e.tipo === 'meses';
   const veredito = t => semMedida(t, cal) ? 'venceu' : julga(t).estado;
@@ -713,7 +719,10 @@ function pauta(cal, hojeIso) {
   const dinheiro = { rot: pos.rot, perda: pos.perda, teto: P.dinheiro.teto, falta: pos.falta, total: soma(gastos), n: gastos.length, semPagador: gs.filter(semPagador).length, semRecibo: gs.filter(semRecibo).length,
     bolso: P.pessoas.filter(p => p.socio).map(p => ({ id: p.id, valor: doBolso(gs, p.id) })).filter(x => x.valor > 0) };
 
-  return { hoje: hojeIso, ref, de: novo.de, feito, atraso, condicao, decidir, dinheiro, hojeDecisoes: decisoes().filter(x => x.data === hojeIso).map(decisao),
+  const texto = v => typeof v === 'string' ? v : '';
+  const propostos = assuntos().filter(y => !ehData(y.tratado) || y.tratado === hojeIso)
+    .map(y => ({ id: y.id, texto: texto(y.texto), de: texto(y.de), data: ehData(y.data) ? y.data : null, tratado: y.tratado === hojeIso, nota: texto(y.nota) }));
+  return { hoje: hojeIso, ref, de: novo.de, feito, atraso, condicao, decidir, dinheiro, assuntos: propostos, hojeDecisoes: decisoes().filter(x => x.data === hojeIso).map(decisao),
     // A reunião de hoje é a que tem a data de hoje. Sem data legível, vale o identificador do dia.
     registro: reunioes().find(x => x.data === hojeIso) || vivos('diario').find(x => x.id === `reuniao-${hojeIso}` && ehReuniao(x) && !ehData(x.data)) || null };
 }
@@ -764,7 +773,7 @@ function telaAgora(cal) {
   else { titulo = `${e.nome}, semana ${sem} de ${e.dur}`; frase = sem > e.dur ? w?.estado === 'reenvia' ? `O prazo da etapa passou em ${dataCurta(c.fim)}; a decisão pode esperar a resposta até ${dataCurta(w.fim)}.` : `O prazo da decisão passou em ${dataCurta(c.fim)}.` : `Decisão até ${dataCurta(c.fim)}${cond.length ? `: ${plural(cond.length - ok, 'condição em aberto', 'condições em aberto')}` : ''}.`; }
   return [
     h('section', { class: 'faixa heroi' }, h('div', { class: 'miolo' },
-      h('div', { class: 'abertura' }, h('div', {}, h('h1', {}, titulo), h('p', {}, frase), w && avisoEspera(w), botaoPauta('t-pauta', 'texto')),
+      h('div', { class: 'abertura' }, h('div', {}, h('h1', {}, titulo), h('p', {}, frase), w && avisoEspera(w), h('span', { class: 'par' }, botaoPauta('t-pauta', 'texto'), botaoAssunto('t-assunto', 'texto'))),
         !A.config.inicio?.v ? comAjuda(h('button', { class: 'cheio', type: 'button', id: 't-inicio', onclick: abreInicio }, 'Definir a data de início'), 'b-inicio-agora', 'b-inicio')
           : tarde.length ? h('button', { class: 'alerta', type: 'button', onclick: () => { filtro.sit = 'atrasadas'; filtro.texto = filtro.quem = ''; vai('etapas'); } }, `${plural(tarde.length, 'tarefa atrasada', 'tarefas atrasadas')}${!minhas ? '' : minhas === tarde.length ? ' com você' : `, ${minhas} com você`}`) : null, imagem('mascote')),
       trilho(cal, caminho), (caminho || cal.lancado) && [cabeca('h2', 'Depois do lançamento', 's-meses'), trilhoMeses(cal)],
@@ -972,6 +981,7 @@ function telaSocios(cal) {
 }
 
 // A pauta não é uma nona aba: abre por botão, tem só texto na lista (para o papel) e os botões ficam fora dela.
+const botaoAssunto = (id, classe) => h('button', { class: classe, type: 'button', id, onclick: () => abreAssunto() }, 'Acrescentar assunto à pauta');
 const botaoPauta = (id, classe) => h('button', { class: classe, type: 'button', id, onclick: () => vai('pauta', '#h-pauta') }, 'Pauta da reunião');
 // Voltar devolve o foco ao botão que abriu a pauta.
 function voltaDaPauta() {
@@ -988,6 +998,11 @@ function telaPauta(cal) {
   const vazio = texto => h('p', { class: 'vazio' }, texto);
   const veredito = e => e === 'venceu' ? NOMECOND.venceu : VER[e];
   const decisao = y => item(y.texto, y.quem.length > 0 && `Quem decidiu: ${nomes(y.quem)}`, y.data !== x.hoje && dataCurta(y.data));
+  const assunto = y => h('li', {}, h('span', {}, y.texto),
+    h('small', {}, [pessoa(y.de) ? `Proposto por ${nomes([y.de])}` : 'Proposto', y.data && `em ${dataCurta(y.data)}`].filter(Boolean).join(' ') + (y.tratado ? ' · tratado nesta reunião' : '')),
+    y.tratado && y.nota && h('small', {}, `Ficou resolvido: ${y.nota}`),
+    h('span', { class: 'botoes so-tela' }, !y.tratado && h('button', { type: 'button', id: `trata-${y.id}`, onclick: () => { const z = umAssunto(y.id); if (z) abreTratado(z); } }, 'Marcar como tratado'),
+      h('button', { class: 'texto', type: 'button', id: `muda-${y.id}`, onclick: () => { const z = umAssunto(y.id); if (z) abreAssunto(z); } }, 'Mudar')));
   const nada = !f.tarefas.length && !f.decisoes.length && !f.testes.length && !f.tecnicos.length;
   const resolver = d.decisao || d.testes.length || d.tecnicos.length || d.regras.length || d.riscos.length || d.semConferir || d.semDono;
   const data = new Date().toLocaleDateString('pt-BR', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
@@ -1029,6 +1044,8 @@ function telaPauta(cal) {
       $$.semPagador > 0 && h('p', {}, `${plural($$.semPagador, 'lançamento', 'lançamentos')} sem dizer quem pagou.`),
       $$.semRecibo > 0 && h('p', {}, `${plural($$.semRecibo, 'lançamento', 'lançamentos')} sem recibo.`),
       sub('Pago do próprio bolso, a acertar', $$.bolso.map(b => item(`${nomes([b.id])}: ${reais(b.valor)}`)))),
+    parte('Assuntos dos sócios', 'assuntos', x.assuntos.length ? h('ul', { class: 'assuntos' }, x.assuntos.map(assunto)) : vazio('Nenhum assunto proposto. Qualquer sócio pode acrescentar um, antes ou durante a reunião.'),
+      comAjuda(h('button', { class: 'so-tela', type: 'button', id: 't-assunto-pauta', onclick: () => abreAssunto() }, 'Acrescentar assunto'), 'b-assunto-pauta', 'b-assunto')),
     parte('Decisões desta reunião', 'hoje', x.hojeDecisoes.length ? h('ul', {}, x.hojeDecisoes.map(decisao)) : vazio('Nenhuma decisão anotada hoje.'),
       h('div', { class: 'botoes so-tela' }, h('button', { type: 'button', id: 't-decisao-pauta', onclick: () => abreDecisao() }, 'Anotar uma decisão'),
         comAjuda(h('button', { class: 'cheio', type: 'button', id: 't-reuniao', onclick: () => abreReuniao(x.registro) }, x.registro ? 'Mudar o registro da reunião' : 'Registrar a reunião'), 'b-reuniao', 'b-reuniao'))));
@@ -1038,7 +1055,10 @@ function telaDiario() {
   // Decisão com data estragada continua na lista, no fim, para dar para corrigir ou apagar.
   const quando = x => ehData(x.data) ? x.data : '', d = vivos('diario').sort((a, b) => quando(a) < quando(b) ? 1 : -1);
   return h('div', { class: 'miolo' }, h('div', { class: 'titulo' }, h('h1', {}, 'Diário'), h('div', { class: 'botoes' }, botaoPauta('t-pauta-diario'), h('button', { class: 'cheio', type: 'button', onclick: () => abreDecisao() }, 'Anotar uma decisão'))),
-    h('section', { class: 'bloco' }, cabeca('h2', 'Decisões', 's-decisoes'), d.length ? h('ul', { class: 'decisoes' }, d.map(x => h('li', {}, h('small', {}, ehData(x.data) ? dataCurta(x.data) : 'sem data'), h('div', {}, ehReuniao(x) && selo('reuniao', 'Reunião', `selo-reu-${x.id}`, 'selo-reuniao'), h('p', {}, x.texto), ehReuniao(x) ? h('small', {}, lista(x.quem) ? `presentes: ${nomes(x.quem)}` : 'presença não anotada') : lista(x.quem) && h('small', {}, nomes(x.quem))), h('button', { class: 'texto', type: 'button', id: `muda-${x.id}`, onclick: () => ehReuniao(x) ? abreReuniao(x) : abreDecisao(x) }, 'Mudar')))) : h('p', { class: 'vazio' }, 'Nenhuma decisão anotada. As decisões de etapa entram aqui sozinhas.')),
+    h('section', { class: 'bloco' }, cabeca('h2', 'Decisões', 's-decisoes'), d.length ? h('ul', { class: 'decisoes' }, d.map(x => h('li', {}, h('small', {}, ehData(x.data) ? dataCurta(x.data) : 'sem data'), h('div', {}, ehReuniao(x) ? selo('reuniao', 'Reunião', `selo-reu-${x.id}`, 'selo-reuniao') : ehAssunto(x) && selo('reuniao', 'Assunto', `selo-as-${x.id}`, 'selo-assunto'), h('p', {}, x.texto),
+      ehReuniao(x) ? h('small', {}, lista(x.quem) ? `presentes: ${nomes(x.quem)}` : 'presença não anotada')
+        : ehAssunto(x) ? [h('small', {}, `${pessoa(x.de) ? `proposto por ${nomes([x.de])}` : 'proposto'} · ${ehData(x.tratado) ? `tratado em ${dataCurta(x.tratado)}` : 'na pauta da reunião'}`), ehData(x.tratado) && x.nota && typeof x.nota === 'string' && h('small', {}, `Ficou resolvido: ${x.nota}`)]
+        : lista(x.quem) && h('small', {}, nomes(x.quem))), h('button', { class: 'texto', type: 'button', id: `muda-${x.id}`, onclick: () => ehReuniao(x) ? abreReuniao(x) : ehAssunto(x) ? abreAssunto(x) : abreDecisao(x) }, 'Mudar')))) : h('p', { class: 'vazio' }, 'Nenhuma decisão anotada. As decisões de etapa entram aqui sozinhas.')),
     h('section', { class: 'bloco' }, cabeca('h2', 'Mudanças recentes', 's-mudancas'), listaMudancas(mudancas(30))),
     h('section', { class: 'bloco ajustes' }, cabeca('h2', 'Ajustes', 's-ajustes'),
       h('p', {}, comAjuda(h('button', { type: 'button', id: 't-inicio-ajustes', onclick: abreInicio }, 'Data de início'), 'b-inicio', 'b-inicio'), h('button', { type: 'button', onclick: abreQuem }, 'Quem está usando'),
@@ -1196,6 +1216,24 @@ function abreDecisao(x) {
   abre(x ? 'Mudar a decisão' : 'Anotar uma decisão', [campo('O que foi decidido', h('textarea', { name: 'texto', id: 'x-texto', rows: 4, required: true }, x?.texto || '')), campo('Data', h('input', { type: 'date', name: 'data', id: 'x-data', required: true, max: '9999-12-31', valor: x?.data || hoje() })), marcas('quem', gente().filter(p => p.socio), Array.isArray(x?.quem) ? x.quem : P.pessoas.filter(p => p.socio).map(p => p.id), 'x-quem', 'Quem decidiu')],
     f => { grava('diario', x?.id || novoId(), { texto: f.get('texto').trim(), data: f.get('data'), quem: f.getAll('quem') }, x || {}); },
     x && botaoApagar('diario', x.id, 'Decisão apagada'));
+}
+// Assunto para a reunião. Quem propõe é quem está usando o painel; tratado, guarda o dia e, se quiserem, o que ficou resolvido.
+function abreAssunto(x) {
+  const feito = !!x && ehData(x.tratado);
+  abre(x ? 'Mudar o assunto' : 'Acrescentar assunto à pauta', [
+    campo('Assunto', h('textarea', { name: 'texto', id: 'as-texto', rows: 3, required: true }, typeof x?.texto === 'string' ? x.texto : ''), !x && 'Fica na pauta até ser marcado como tratado.'),
+    x && h('fieldset', { 'aria-labelledby': 'l-as-tratado' }, h('legend', {}, rotulo(h('span', { id: 'l-as-tratado' }, 'Situação'), 'as-tratado', 'Situação')), h('label', {}, h('input', { type: 'checkbox', name: 'tratado', id: 'as-tratado', checked: feito }), 'Já foi tratado em reunião')),
+    x && campo('O que ficou resolvido', h('textarea', { name: 'nota', id: 'as-nota', rows: 3 }, typeof x.nota === 'string' ? x.nota : ''), 'Se quiser.')],
+  f => {
+    const texto = f.get('texto').trim(); if (!texto) return false;
+    if (!x) { grava('diario', novoId(), { assunto: true, texto, de: eu || '', data: hoje(), tratado: '', nota: '' }, {}); recado('Assunto na pauta da reunião.'); return; }
+    grava('diario', x.id, { texto, tratado: f.get('tratado') ? (feito ? x.tratado : hoje()) : '', nota: f.get('nota').trim() }, x);
+  }, x && botaoApagar('diario', x.id, 'Assunto apagado'));
+}
+function abreTratado(x) {
+  if (!x) return;
+  abre('Assunto tratado', [h('p', { class: 'citado' }, typeof x.texto === 'string' ? x.texto : ''), campo('O que ficou resolvido', h('textarea', { name: 'nota', id: 'as-nota', rows: 3 }, typeof x.nota === 'string' ? x.nota : ''), 'Se quiser. Decisão vai também em “Anotar uma decisão”.')],
+    f => { grava('diario', x.id, { tratado: hoje(), nota: f.get('nota').trim() }, x); }, null, 'Marcar como tratado');
 }
 // A data não muda depois de registrada: é ela que identifica a reunião. Só a que veio estragada dá para corrigir.
 const SEM_HORA = '1970-01-01T00:00:00.000Z';
