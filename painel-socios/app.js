@@ -61,7 +61,7 @@ const guarda = {
 const embutido = $('#plano');
 const LOCAL = !!embutido;
 let P = null, A = vazio(), eu = guarda.ler('painel.quem', true) || '';
-let conexao = null, sha = null, sujo = false, enviando = false, relogio = 0, situacao = '';
+let conexao = null, sha = null, sujo = false, enviando = false, saindo = false, relogio = 0, situacao = '';
 const abertos = new Set(), filtro = { texto: '', quem: '', sit: 'abertas' };
 
 function vazio() { return Object.fromEntries([['versao', 1], ...COLECOES.map(c => [c, {}])]); }
@@ -180,7 +180,13 @@ async function enviar() {
     avisa('Não salvo');
     recado(`Não deu para salvar. ${e.message} As mudanças ficam nesta aba; nova tentativa em 1 minuto.`);
     clearTimeout(relogio); relogio = setTimeout(enviar, 60000);
-  } finally { enviando = false; }
+  } finally {
+    enviando = false;
+    if (saindo && conexao && $('#caixa').open) {
+      if (!sujo) encerra();
+      else { $('#caixa-titulo').textContent = 'Sair sem salvar?'; $('#caixa p').textContent = 'As últimas mudanças não chegaram ao GitHub. Se você sair agora, elas se perdem.'; }
+    }
+  }
 }
 async function atualiza() {
   if (LOCAL || !conexao || enviando || sujo || document.hidden) return;
@@ -188,7 +194,11 @@ async function atualiza() {
 }
 
 /* ---------------------------------------------------------------- plano e calendário */
-const pessoa = id => P?.pessoas.find(p => p.id === id);
+// O nome dado no painel vale no lugar do rótulo do plano; fica junto do andamento, no repositório privado. Na lista de
+// escolha vão os dois, porque os textos do plano continuam falando pelo rótulo.
+const nomeDado = id => { const v = A.config[`nome-${id}`]?.v; return typeof v === 'string' ? v.trim().slice(0, 24) : ''; };
+const gente = () => P.pessoas.map(p => { const v = nomeDado(p.id); return { ...p, rotulo: p.nome, lista: v ? `${v} (${p.curto})` : p.nome, ...(v && { nome: v, curto: v }) }; });
+const pessoa = id => P && gente().find(p => p.id === id);
 const etapa = id => P.etapas.find(e => e.id === id);
 const SIT = [['fazer', 'A fazer'], ['andando', 'Em andamento'], ['parado', 'Parado'], ['feito', 'Concluído'], ['fora', 'Não se aplica']];
 const fechada = t => t.s === 'feito' || t.s === 'fora';
@@ -254,7 +264,7 @@ function conta(x, v) {
     case '<': return n[0] < n[1]; case '<=': return n[0] <= n[1];
     case '>': return n[0] > n[1]; case '>=': return n[0] >= n[1];
     case '+': return n[0] + n[1]; case '-': return n[0] - n[1]; case '*': return n[0] * n[1];
-    case 'min': return Math.min(...n);
+    case 'min': return Math.min(...n); case 'max': return Math.max(...n);
     default: throw new Error(`operação desconhecida: ${op}`);
   }
 }
@@ -263,15 +273,24 @@ function valoresTeste(t) {
   for (const c of t.campos) v[c.id] = A.medidas[`${t.id}.${c.id}`]?.v ?? c.padrao ?? null;
   return v;
 }
+const estendida = id => valoresTeste(P.testes.find(x => x.id === id)).contas === 50;
 function julga(t, v = valoresTeste(t)) {
+  const usada = t.estendeu && estendida(t.estendeu);
   const linhas = t.linhas.map(l => {
-    try { for (const [cond, estado, msg] of l.regras) if (conta(cond, v)) return { ...l, estado, msg }; } catch (e) { if (e !== FALTA) throw e; }
+    try {
+      for (const [cond, estado, msg] of l.regras) if (conta(cond, v)) return usada && l.estende && estado === 'cinza' ? { ...l, estado: 'para', msg: 'não passa, e a extensão já foi usada' } : { ...l, estado, msg };
+    } catch (e) { if (e !== FALTA) throw e; }
     return { ...l, estado: 'falta', msg: '' };
   });
   const tem = s => linhas.some(l => l.estado === s);
   return { linhas, estado: tem('para') ? 'para' : tem('falta') ? 'falta' : tem('cinza') ? 'cinza' : 'segue' };
 }
 const VER = { segue: 'Segue', cinza: 'Zona cinzenta', para: 'Para', falta: 'Falta medir' };
+// Passou o prazo da etapa e ainda falta número: a regra conta como reprovado. A extensão da amostra tem calendário próprio.
+const semMedida = (t, cal) => { const c = cal[t.et]; return !!c.fim && c.fim < hoje() && c.estado !== 'futura' && julga(t).estado === 'falta' && !P.testes.some(x => x.et === t.et && valoresTeste(x).contas === 50); };
+// O que o campo não aceita, dito em palavras; vazio quando o número serve.
+const limite = (c, n) => n == null ? '' : n < 0 ? 'Não pode ser negativo.' : c.tipo === 'pct' && n > 100 ? 'A porcentagem vai de 0 a 100.'
+  : c.tipo === 'pct' && n > 0 && n < 1 ? 'Digite em porcentagem: 85, e não 0,85.' : c.tipo === 'n' && !c.livre && n % 1 ? 'Digite um número inteiro.' : '';
 
 const soma = l => l.reduce((s, x) => s + x.valor, 0);
 const gastosDe = et => vivos('gastos').filter(g => g.tipo !== 'aporte' && g.et === et);
@@ -345,18 +364,51 @@ function quotas(m) { const q = P.quotas; return m == null || m < q.carencia ? 0 
 /* ---------------------------------------------------------------- pedaços da tela */
 const selo = (classe, texto) => h('span', { class: `selo ${classe}` }, texto);
 const barra = (v, max, classe = '') => h('span', { class: `barra ${classe}` }, h('i', { est: { width: `${Math.max(0, Math.min(100, max ? v / max * 100 : 0))}%` } }));
-const nomes = ids => ids.length === P.pessoas.filter(p => p.socio).length && ids.every(i => pessoa(i)?.socio) ? 'Todos os sócios' : ids.map(i => pessoa(i)?.curto || i).join(', ');
-const campo = (rot, ctl, ajuda) => h('label', { class: 'campo' }, h('span', {}, rot), ajuda && h('small', {}, ajuda), ctl);
+const nomes = ids => ids.length === gente().filter(p => p.socio).length && ids.every(i => pessoa(i)?.socio) ? 'Todos os sócios' : ids.map(i => pessoa(i)?.curto || i).join(', ');
+
+/* Ajuda: um "?" ao lado do nome, fora do rótulo, para que tocar no nome continue levando ao campo. Os textos vêm com os dados
+   do plano; aqui só estão os dos dois campos da entrada, que qualquer pessoa vê. */
+const AJUDAS = {
+  'p-repo': 'Onde ficam os dados do painel no GitHub, no formato dono/nome. Já vem preenchido; mude só se os dados mudarem de lugar.',
+  'p-chave': 'Uma senha longa, criada no GitHub só para este painel; começa com github_pat_. Não é a senha da sua conta. Se ainda não tem uma, veja como criar logo abaixo.',
+};
+let bolha = null;   // a que está aberta: o redesenho da tela a abre de novo
+function dica(id, nome, chave = id) {
+  const texto = P?.ajudas?.[chave] || AJUDAS[chave];
+  return texto && 'popover' in HTMLElement.prototype && [
+    h('button', { class: 'dica', type: 'button', id: `aj-${id}`, popovertarget: `dica-${id}`, 'aria-label': `Ajuda: ${nome}` }),
+    h('div', { class: 'bolha', id: `dica-${id}`, popover: 'auto', onbeforetoggle: ev => { if (ev.newState === 'open') situa(bolha = ev.target); else if (bolha === ev.target) bolha = null; } }, texto.split('\n').map(x => h('div', {}, x)))];
+}
+// Acima do nome, para não cobrir nem ele nem o campo; sem espaço, abaixo. Quando vai abrir, a bolha ainda não tem tamanho: a altura
+// sai do comprimento do texto.
+function situa(b) {
+  const r = b.previousSibling.getBoundingClientRect(), alto = b.parentElement.getBoundingClientRect().top - 2, v = visualViewport, larg = document.documentElement.clientWidth, w = Math.min(340, larg - 24);
+  const emCima = alto - v.offsetTop, embaixo = v.offsetTop + v.height - r.bottom, precisa = [...b.children].reduce((s, p) => s + Math.ceil(p.textContent.length * 9 / w) * 22 + 8, 32), desce = emCima < Math.min(precisa, embaixo);
+  const est = { width: `${w}px`, left: `${Math.max(12, Math.min(larg - w - 12, r.left - 14))}px`, top: `${desce ? r.bottom + 2 : alto}px`, translate: desce ? 'none' : '0 -100%', 'max-height': `${(desce ? embaixo : emCima) - 12}px` };
+  for (const [p, x] of Object.entries(est)) b.style.setProperty(p, x);
+}
+function acompanha() {   // a tela ou a caixa rolou: a bolha vai junto e fecha se o "?" saiu de vista
+  if (!bolha?.isConnected) return;
+  const r = bolha.previousSibling.getBoundingClientRect(), c = bolha.closest('dialog')?.getBoundingClientRect() || { top: 0, bottom: innerHeight };
+  if (r.bottom < c.top || r.top > c.bottom) bolha.hidePopover(); else situa(bolha);
+}
+const rotulo = (el, ...x) => h('div', { class: 'rotulo' }, el, dica(...x));
+const cabeca = (tag, texto, chave) => rotulo(h(tag, {}, texto), chave, texto);
+function campo(rot, ctl, nota, chave) {
+  const c = ctl.id ? ctl : $('[id]', ctl);
+  if (nota) c.setAttribute('aria-describedby', `nota-${c.id}`);
+  return h('div', { class: 'campo' }, rotulo(h('label', { for: c.id }, rot), c.id, rot, chave), nota && h('small', { id: `nota-${c.id}` }, nota), ctl);
+}
 
 function linhaTarefa(t, cal, curta) {
   const p = prazo(t, cal), tarde = atrasada(t, cal);
   return h('li', { class: `tarefa s-${t.s}${t.decide ? ' decide' : ''}` },
     t.decide
-      ? h('button', { class: 'marca', type: 'button', 'aria-label': `Registrar a decisão: ${t.titulo}`, onclick: () => abreTarefa(t.id) }, h('span', {}))
-      : h('button', { class: 'marca', type: 'button', role: 'checkbox', 'aria-checked': String(t.s === 'feito'), 'aria-label': `Concluir: ${t.titulo}`,
+      ? h('button', { class: 'marca', type: 'button', id: `feito-${t.id}`, 'aria-label': `Registrar a decisão: ${t.titulo}`, onclick: () => abreTarefa(t.id) }, h('span', {}))
+      : h('button', { class: 'marca', type: 'button', id: `feito-${t.id}`, role: 'checkbox', 'aria-checked': String(t.s === 'feito'), 'aria-label': `Concluir: ${t.titulo}`,
         onclick: () => grava('tarefas', t.id, t.s === 'feito' ? { s: 'fazer', feitoEm: null } : { s: 'feito', feitoEm: hoje() }) }, h('span', {})),
     h('div', { class: 'corpo' },
-      h('button', { class: 'nome', type: 'button', onclick: () => abreTarefa(t.id) }, t.titulo),
+      h('button', { class: 'nome', type: 'button', id: `abre-${t.id}`, onclick: () => abreTarefa(t.id) }, t.titulo),
       !curta && t.como && h('p', {}, t.como),
       h('p', { class: 'meta' },
         t.s !== 'fazer' && t.s !== 'feito' && selo(t.s, SIT.find(x => x[0] === t.s)[1]),
@@ -373,15 +425,16 @@ function linhaTarefa(t, cal, curta) {
 }
 
 function condicoes(et, cal) {
+  const estadoDe = t => semMedida(t, cal) ? 'venceu' : julga(t).estado;
   const e = etapa(et), itens = todas().filter(t => t.et === et && t.trava).map(t => {
-    const j = t.teste && julga(P.testes.find(x => x.id === t.teste)).estado;
+    const j = t.teste && estadoDe(P.testes.find(x => x.id === t.teste));
     return { nome: t.titulo, estado: j === 'para' ? 'para' : t.s === 'feito' ? (j && j !== 'segue' ? j : 'segue') : t.s === 'parado' ? 'parado' : 'aberta', abre: () => abreTarefa(t.id) };
   });
   const corte = e.decisao && tarefa(e.decisao).teste;
-  if (corte) { const t = P.testes.find(x => x.id === corte); itens.push({ nome: t.nome, estado: julga(t).estado, abre: () => vai('testes') }); }
+  if (corte) { const t = P.testes.find(x => x.id === corte); itens.push({ nome: t.nome, estado: estadoDe(t), abre: () => vai('testes') }); }
   return itens;
 }
-const NOMECOND = { segue: 'Cumprida', aberta: 'Aberta', parado: 'Parada', para: 'Parou', cinza: 'Zona cinzenta', falta: 'Falta medir' };
+const NOMECOND = { segue: 'Cumprida', aberta: 'Aberta', parado: 'Parada', para: 'Parou', cinza: 'Zona cinzenta', falta: 'Falta medir', venceu: 'Sem medida no prazo' };
 
 function trilho(cal) {
   const ts = todas();
@@ -403,19 +456,22 @@ function trilhoMeses(cal) {
   }));
 }
 
+// Os campos mudados por último, quando a situação não foi um deles: "anotação e prazo".
+const CAMPOS = { nota: 'anotação', prazo: 'prazo', quem: 'responsável', prova: 'endereço da prova' };
+const mudou = x => { const k = Object.keys(x.t || {}).filter(c => x.t[c] === x.em); return k.includes('s') ? '' : k.filter(c => CAMPOS[c]).map(c => CAMPOS[c]).join(', ').replace(/, ([^,]*)$/, ' e $1'); };
 function mudancas(n) {
   const r = [];
   const diz = {
-    tarefas: (id, x) => { const t = tarefa(id); return t && `${t.titulo}: ${(SIT.find(s => s[0] === (x.s || 'fazer')) || ['', ''])[1].toLowerCase()}`; },
+    tarefas: (id, x) => { const t = tarefa(id); return t && `${t.titulo}: ${mudou(x) || (SIT.find(s => s[0] === (x.s || 'fazer')) || ['', ''])[1].toLowerCase()}`; },
     extras: (id, x) => `Tarefa ${x.apagado ? 'apagada' : 'criada'}: ${x.titulo}`,
     medidas: id => { const [a, b] = id.split('.'), t = P.testes.find(x => x.id === a), c = t?.campos.find(x => x.id === b); return c && `${t.nome}: ${c.rot.toLowerCase()}`; },
-    tecnicos: (id, x) => `Teste técnico ${id.toUpperCase()}: ${{ ok: 'respondido', falhou: 'deu errado' }[x.s] || 'a fazer'}`,
+    tecnicos: (id, x) => `Teste técnico ${id.toUpperCase()}: ${mudou(x) || { ok: 'respondido', falhou: 'deu errado', andando: 'em teste' }[x.s] || 'a fazer'}`,
     gastos: (id, x) => `${x.apagado ? 'Lançamento apagado' : x.tipo === 'aporte' ? 'Aporte' : 'Gasto'}: ${reais(x.valor)}${x.desc ? ', ' + x.desc : ''}`,
     meses: id => `Números do mês ${id}`,
     riscos: id => { const k = P.riscos.find(x => x.id === id); return k && `Risco: ${k.nome}`; },
     horas: id => `Horas de ${rotMes(id)}`,
     diario: (id, x) => `Decisão ${x.apagado ? 'apagada' : 'anotada'}: ${x.texto}`,
-    config: id => id === 'inicio' ? 'Data de início do plano' : null,
+    config: (id, x) => { const p = P.pessoas.find(q => id === `nome-${q.id}`); return id === 'inicio' ? 'Data de início do plano' : p && `Nome de ${p.nome}: ${x.v || 'sem nome'}`; },
   };
   for (const c of COLECOES) for (const [id, x] of Object.entries(A[c])) { const s = x.em && diz[c](id, x); if (s) r.push({ em: x.em, por: x.por, s }); }
   return r.sort((a, b) => a.em < b.em ? 1 : -1).slice(0, n);
@@ -455,24 +511,25 @@ function telaAgora(cal) {
   else if (!c.ini) frase = 'Falta a data de início. Com ela, o painel calcula o prazo de cada tarefa.';
   else if (diasEntre(hoje(), c.ini) > 0) frase = `Começa em ${dataCurta(c.ini)}, daqui a ${plural(diasEntre(hoje(), c.ini), 'dia', 'dias')}.`;
   else if (e.tipo === 'meses') { titulo = `Mês ${cal.mes} de operação`; frase = e.objetivo; }
-  else { titulo = `${e.nome}, semana ${sem}${e.dur ? ` de ${e.dur}` : ''}`; frase = sem > e.dur ? `O prazo da decisão passou em ${dataCurta(c.fim)}.` : `Decisão até ${dataCurta(c.fim)}: ${plural(cond.length - ok, 'condição em aberto', 'condições em aberto')}.`; }
+  else if (!e.dur) frase = 'Falta registrar a decisão.';
+  else { titulo = `${e.nome}, semana ${sem} de ${e.dur}`; frase = sem > e.dur ? `O prazo da decisão passou em ${dataCurta(c.fim)}.` : `Decisão até ${dataCurta(c.fim)}${cond.length ? `: ${plural(cond.length - ok, 'condição em aberto', 'condições em aberto')}` : ''}.`; }
   return [
     h('section', { class: 'faixa heroi' }, h('div', { class: 'miolo' },
       h('div', { class: 'abertura' }, h('div', {}, h('h1', {}, titulo), h('p', {}, frase)),
         !A.config.inicio?.v ? h('button', { class: 'cheio', type: 'button', onclick: abreInicio }, 'Definir a data de início')
-          : tarde.length ? h('button', { class: 'alerta', type: 'button', onclick: () => { filtro.sit = 'atrasadas'; filtro.texto = filtro.quem = ''; vai('etapas'); } }, plural(tarde.length, 'tarefa atrasada', 'tarefas atrasadas')) : null),
-      trilho(cal), h('h2', { class: 'depois' }, 'Depois do lançamento'), trilhoMeses(cal))),
+          : tarde.length ? h('button', { class: 'alerta', type: 'button', onclick: () => { filtro.sit = 'atrasadas'; filtro.texto = filtro.quem = ''; vai('etapas'); } }, plural(tarde.length, 'tarefa atrasada', 'tarefas atrasadas')) : null, imagem('mascote')),
+      trilho(cal), cabeca('h2', 'Depois do lançamento', 's-meses'), trilhoMeses(cal))),
     h('div', { class: 'miolo colunas' },
-      h('section', { class: 'larga' }, h('h2', {}, 'Próximas tarefas'),
+      h('section', { class: 'larga' }, cabeca('h2', 'Próximas tarefas', 's-proximas'),
         lista.length ? h('ul', { class: 'tarefas' }, lista.slice(0, 9).map(t => linhaTarefa(t, cal, true))) : h('p', { class: 'vazio' }, 'Nenhuma tarefa aberta nesta etapa. Falta registrar a decisão.'),
         lista.length > 9 && h('button', { class: 'texto', type: 'button', onclick: () => { filtro.sit = 'abertas'; filtro.texto = filtro.quem = ''; abertos.add(e.id); vai('etapas', e.id); } }, `Ver as ${lista.length} tarefas abertas`)),
       h('div', { class: 'lado' },
-        h('section', {}, h('h2', {}, e.decisao ? `Para passar: ${ok} de ${cond.length}` : 'Regras da operação'),
-          e.decisao ? [h('ul', { class: 'conds' }, cond.map(x => h('li', { class: x.estado }, h('button', { type: 'button', onclick: x.abre }, x.nome), h('span', {}, NOMECOND[x.estado])))),
+        h('section', {}, e.decisao ? cabeca('h2', cond.length ? `Para passar: ${ok} de ${cond.length}` : 'Para passar', 's-passar') : cabeca('h2', 'Regras da operação', 's-regras'),
+          e.decisao ? [!cond.length && h('p', {}, tarefa(e.decisao).como), h('ul', { class: 'conds' }, cond.map(x => h('li', { class: x.estado }, h('button', { type: 'button', onclick: x.abre }, x.nome), h('span', {}, NOMECOND[x.estado])))),
             h('button', { class: 'cheio', type: 'button', onclick: () => abreTarefa(e.decisao) }, 'Registrar a decisão')]
             : listaRegras(true)),
-        h('section', {}, h('h2', {}, 'Dinheiro dos sócios em risco'), medidorTeto(cal)),
-        h('section', {}, h('h2', {}, 'Últimas mudanças'), listaMudancas(5)))),
+        h('section', {}, cabeca('h2', 'Dinheiro dos sócios em risco', 's-risco'), medidorTeto(cal)),
+        h('section', {}, cabeca('h2', 'Últimas mudanças', 's-mudancas'), listaMudancas(5)))),
   ];
 }
 
@@ -498,71 +555,73 @@ function telaEtapas(cal) {
       !vis.length && h('p', { class: 'vazio' }, 'Tudo concluído nesta etapa.'),
       h('button', { class: 'texto', type: 'button', onclick: () => abreNova(e.id) }, 'Acrescentar uma tarefa'));
   });
-  return h('div', { class: 'miolo' }, h('h1', {}, 'Etapas e tarefas'),
+  return h('div', { class: 'miolo' }, cabeca('h1', 'Etapas e tarefas', 's-etapas'),
     h('div', { class: 'filtros' },
-      h('input', { id: 'f-texto', type: 'search', placeholder: 'Procurar tarefa', 'aria-label': 'Procurar tarefa', valor: filtro.texto, oninput: ev => { filtro.texto = ev.target.value; desenha(); } }),
-      h('select', { id: 'f-quem', 'aria-label': 'Responsável', onchange: ev => { filtro.quem = ev.target.value; desenha(); } }, opcoes([['', 'Quem: todos'], ...P.pessoas.map(p => [p.id, p.nome])], filtro.quem)),
-      h('select', { id: 'f-sit', 'aria-label': 'Situação', onchange: ev => { filtro.sit = ev.target.value; desenha(); } }, opcoes([['abertas', 'Abertas'], ['atrasadas', 'Atrasadas'], ['travas', 'Condições e decisões'], ['feitas', 'Concluídas'], ['todas', 'Todas']], filtro.sit))),
+      campo('Procurar tarefa', h('input', { id: 'f-texto', type: 'search', valor: filtro.texto, oninput: ev => { filtro.texto = ev.target.value; desenha(); } })),
+      campo('Responsável', h('select', { id: 'f-quem', onchange: ev => { filtro.quem = ev.target.value; desenha(); } }, opcoes([['', 'Todos'], ...gente().map(p => [p.id, p.lista])], filtro.quem))),
+      campo('Situação', h('select', { id: 'f-sit', onchange: ev => { filtro.sit = ev.target.value; desenha(); } }, opcoes([['abertas', 'Abertas'], ['atrasadas', 'Atrasadas'], ['travas', 'Condições e decisões'], ['feitas', 'Concluídas'], ['todas', 'Todas']], filtro.sit)))),
     etapas.some(Boolean) ? etapas : h('p', { class: 'vazio' }, 'Nenhuma tarefa com esse filtro.'));
 }
 
 const SIMNAO = [['', 'Sem resposta'], ['sim', 'Sim'], ['nao', 'Não']];
 const mostra = v => v == null ? '' : num(v, Number.isInteger(v) ? 0 : 2);
-function entrada(id, tipo, valor, ao, ops) {
-  const muda = ev => {
+function entrada(id, c, valor, ao) {
+  const { tipo, op: ops } = c, muda = ev => {
     if (trocando) return;
     if (tipo === 'sn' || tipo === 'op') return ao(ev.target.value === '' ? null : tipo === 'op' ? Number(ev.target.value) : ev.target.value);
     const n = lerNumero(ev.target.value);
-    if (Number.isNaN(n)) { ev.target.setCustomValidity('Use só números, como 1.234,50.'); ev.target.reportValidity(); return; }
+    const erro = Number.isNaN(n) ? SONUMEROS : limite(c, n);
+    if (erro) { ev.target.setCustomValidity(erro); ev.target.reportValidity(); return; }
     ev.target.setCustomValidity(''); delete ev.target.dataset.digitado; ao(n);
   };
   if (tipo === 'sn') return h('select', { id, onchange: muda }, opcoes(SIMNAO, valor));
   if (tipo === 'op') return h('select', { id, onchange: muda }, opcoes(ops, valor));
   return h('span', { class: `num ${tipo}` }, h('input', { id, type: 'text', inputmode: 'decimal', autocomplete: 'off', valor: mostra(valor), onchange: muda, oninput: ev => { ev.target.dataset.digitado = '1'; } }));
 }
-function telaTestes() {
+function telaTestes(cal) {
   const cartao = t => {
-    const j = julga(t), v = valoresTeste(t);
+    const j = julga(t), v = valoresTeste(t), venceu = semMedida(t, cal);
     return h('section', { class: `teste${t.destaque ? ' destaque' : ''}`, id: `teste-${t.id}` },
-      h('header', {}, h('h2', {}, t.nome), selo(j.estado, VER[j.estado])),
+      h('header', {}, h('h2', {}, t.nome), venceu ? selo('para', 'Sem medida no prazo') : selo(j.estado, VER[j.estado])),
       h('p', { class: 'quando' }, t.quando), h('p', {}, t.oque),
       h('div', { class: 'medir' },
-        h('div', { class: 'campos' }, t.campos.map(c => campo(c.rot, entrada(`${t.id}-${c.id}`, c.tipo, v[c.id], x => grava('medidas', `${t.id}.${c.id}`, { v: x }), c.op), c.ajuda))),
+        h('div', { class: 'campos' }, t.campos.map(c => campo(c.rot, entrada(`${t.id}-${c.id}`, c, v[c.id], x => grava('medidas', `${t.id}.${c.id}`, { v: x })), c.ajuda))),
         h('div', { class: 'veredito' }, h('ul', {}, j.linhas.map(l => h('li', { class: l.estado }, h('strong', {}, l.nome), h('span', {}, l.msg || l.meta), h('em', {}, VER[l.estado])))),
+          venceu && h('p', { class: 'sai para' }, `O prazo da etapa passou em ${dataCurta(cal[t.et].fim)}: sem medida, conta como reprovado.`),
           j.estado !== 'falta' && h('p', { class: `sai ${j.estado}` }, t.saida[j.estado]))));
   };
-  return h('div', { class: 'miolo' }, h('h1', {}, 'Testes e critérios de parada'),
+  return h('div', { class: 'miolo' }, cabeca('h1', 'Testes e critérios de parada', 's-testes'),
     h('p', { class: 'intro' }, 'Digite o que foi medido; o painel aplica a regra escrita antes. As regras não mudam depois de ver os dados, e teste sem medida no fim do prazo conta como reprovado.'),
     P.testes.map(cartao),
-    h('section', { class: 'teste' }, h('header', {}, h('h2', {}, 'Testes técnicos')),
+    h('section', { class: 'teste' }, h('header', {}, cabeca('h2', 'Testes técnicos', 's-tecnicos')),
       h('ul', { class: 'tecnicos' }, P.tecnicos.map(t => { const x = A.tecnicos[t.id] || {}; return h('li', { class: x.s || '' }, h('b', {}, t.cod),
-        h('div', {}, h('strong', {}, t.nome), h('span', {}, `${etapa(t.et).nome}. Se der errado: ${t.senao}.`), x.nota && h('em', {}, x.nota)),
+        h('div', {}, cabeca('strong', t.nome, `tec-${t.id}`), h('span', {}, `${etapa(t.et).nome}. Se der errado: ${t.senao}.`), x.nota && h('em', {}, x.nota)),
         h('select', { id: `tec-${t.id}`, 'aria-label': `Situação do teste ${t.cod}`, onchange: ev => grava('tecnicos', t.id, { s: ev.target.value }) }, opcoes([['', 'A fazer'], ['andando', 'Em teste'], ['ok', 'Respondido'], ['falhou', 'Deu errado']], x.s)),
-        h('button', { class: 'texto', type: 'button', onclick: () => abreNota(`Teste ${t.cod}`, x.nota, nota => grava('tecnicos', t.id, { nota }, { nota: x.nota })) }, x.nota ? 'Mudar anotação' : 'Anotar')); }))));
+        h('button', { class: 'texto', type: 'button', id: `anota-${t.id}`, onclick: () => abreNota(`Teste ${t.cod}`, x.nota, nota => grava('tecnicos', t.id, { nota }, { nota: x.nota })) }, x.nota ? 'Mudar anotação' : 'Anotar')); }))));
 }
 
 function telaDinheiro(cal) {
-  const g = vivos('gastos').sort((a, b) => a.data < b.data ? 1 : -1), soc = P.pessoas.filter(p => p.socio), ap = id => g.filter(x => x.tipo === 'aporte' && x.quem === id).reduce((s, x) => s + x.valor, 0);
+  const g = vivos('gastos').sort((a, b) => a.data < b.data ? 1 : -1), soc = gente().filter(p => p.socio), ap = id => g.filter(x => x.tipo === 'aporte' && x.quem === id).reduce((s, x) => s + x.valor, 0);
   let ac = 0, acr = 0;
   const totAp = soc.reduce((s, p) => s + ap(p.id), 0);
   return h('div', { class: 'miolo' }, h('div', { class: 'titulo' }, h('h1', {}, 'Dinheiro'), h('button', { class: 'cheio', type: 'button', onclick: () => abreGasto() }, 'Lançar gasto ou aporte')),
-    h('section', { class: 'bloco' }, h('h2', {}, 'Quanto os sócios perdem se parar'), medidorTeto(cal)),
-    h('section', { class: 'bloco' }, h('h2', {}, 'Previsto e gasto por etapa'),
+    h('section', { class: 'bloco' }, cabeca('h2', 'Quanto os sócios perdem se parar', 's-risco'), medidorTeto(cal)),
+    h('section', { class: 'bloco' }, cabeca('h2', 'Previsto e gasto por etapa', 's-previsto'),
       h('div', { class: 'rolo' }, h('table', {}, h('thead', {}, h('tr', {}, ['Item', 'Previsto', 'Gasto', 'Diferença'].map(x => h('th', {}, x)))),
         antes().map(e => { const itens = P.custos.filter(c => c.et === e.id), meus = gastosDe(e.id), prev = soma(itens), fora = meus.filter(x => !itens.some(c => c.id === x.item)), tem = l => l.length ? soma(l) : null;
           ac += prev; acr += soma(meus);
           const lin = (n, p, r, cl) => h('tr', { class: cl }, h('th', { scope: 'row' }, n), h('td', {}, p == null ? '' : reais(p)), h('td', {}, r == null ? '' : reais(r)), h('td', { class: p != null && r > p ? 'acima' : '' }, r != null && p != null ? reais(r - p) : ''));
           return h('tbody', {}, lin(e.nome, prev, tem(meus), 'etapa'), itens.map(c => lin(c.nome, c.valor, tem(meus.filter(x => x.item === c.id)))), fora.length ? lin('Fora do previsto', null, soma(fora)) : null, lin('Acumulado até aqui', ac, acr && (meus.length || cal[e.id].estado !== 'futura') ? acr : null, 'soma')); })))),
-    h('section', { class: 'bloco' }, h('h2', {}, 'Aportes dos sócios'),
+    h('section', { class: 'bloco' }, cabeca('h2', 'Aportes dos sócios', 's-aportes'),
       h('p', {}, `O plano pede ${reais(P.dinheiro.aporte)} em dinheiro, em partes iguais e por chamada. Já entraram ${reais(totAp)}.`),
       h('ul', { class: 'aportes' }, soc.map(p => h('li', {}, h('span', {}, p.nome), barra(ap(p.id), P.dinheiro.aporte / soc.length), h('b', {}, reais(ap(p.id))))))),
-    h('section', { class: 'bloco' }, h('h2', {}, 'Lançamentos'), g.length
+    h('section', { class: 'bloco' }, cabeca('h2', 'Lançamentos', 's-lancamentos'), g.length
       ? h('ul', { class: 'lanc' }, g.map(x => h('li', {}, h('span', {}, dataCurta(x.data)), h('span', {}, x.tipo === 'aporte' ? `Aporte de ${pessoa(x.quem)?.nome}` : `${P.custos.find(c => c.id === x.item)?.nome || 'Fora do previsto'}, ${etapa(x.et)?.nome}`, x.desc && h('small', {}, x.desc)), h('b', {}, reais(x.valor)), h('button', { class: 'texto', type: 'button', onclick: () => abreGasto(x) }, 'Mudar'))))
       : h('p', { class: 'vazio' }, 'Nenhum lançamento. Comece pelo primeiro gasto da etapa atual.')));
 }
 
-function grafico(rot, series, fmt) {
-  const caixa = h('figure', { class: 'grafico' }, h('figcaption', {}, rot));
+function grafico(rot, chave, series, fmt) {
+  const caixa = h('figure', { class: 'grafico' }, h('figcaption', {}, cabeca('span', rot, chave)));
   requestAnimationFrame(() => {
     const L = Math.max(280, caixa.clientWidth), T = 260, m = { e: 58, d: 92, c: 12, b: 28 }, n = Math.max(...series.map(s => s.v.length ? s.v.at(-1)[0] : 1), 12);
     const ys = series.flatMap(s => s.v.map(p => p[1])).concat(0), lo = Math.min(...ys), hi = Math.max(...ys) || 1, x = i => m.e + (L - m.e - m.d) * (i - 1) / (n - 1), y = v => m.c + (T - m.c - m.b) * (1 - (v - lo) / (hi - lo));
@@ -593,55 +652,57 @@ function telaOperacao(cal) {
     !cal.lancado && h('p', { class: 'intro' }, 'Começa a valer depois do lançamento comercial. Até lá, os gráficos mostram o que o plano espera.'),
     furo ? h('p', { class: 'aviso' }, `Falta o mês ${furo} na série: o caixa acumulado e os gatilhos podem sair errados.`) : null,
     h('div', { class: 'graficos' },
-      grafico('Clientes ativos', [{ n: 'otimista', c: 'otim', v: pares(R.otim.ativos) }, { n: 'base', c: 'base', v: pares(R.base.ativos) }, { n: 'pessimista', c: 'pess', v: pares(R.pess.ativos) }, { n: 'medido', c: 'real', v: real('ativos') }], v => num(v)),
-      grafico('Caixa acumulado da operação', [{ n: 'otimista', c: 'otim', v: pares(R.otim.caixa) }, { n: 'base', c: 'base', v: pares(R.base.caixa) }, { n: 'pessimista', c: 'pess', v: pares(R.pess.caixa) }, { n: 'medido', c: 'real', v: s.filter(m => m.resultado != null).map(m => [m.mes, m.caixa]) }], v => v ? `${num(v / 1000)} mil` : '0')),
-    h('section', { class: 'bloco' }, h('h2', {}, 'Regras que mudam a estrutura ou param o plano'), listaRegras()),
-    h('section', { class: 'bloco' }, h('h2', {}, 'Medido contra o plano base'), s.length ? h('div', { class: 'rolo' }, h('table', {}, h('thead', {}, h('tr', {}, ['Mês', 'Novos', 'Ativos', 'Plano', 'Receita', 'Plano', 'Resultado', 'Caixa', 'Perda se encerrar', ''].map(x => h('th', {}, x)))),
+      grafico('Clientes ativos', 's-ativos', [{ n: 'otimista', c: 'otim', v: pares(R.otim.ativos) }, { n: 'base', c: 'base', v: pares(R.base.ativos) }, { n: 'pessimista', c: 'pess', v: pares(R.pess.ativos) }, { n: 'medido', c: 'real', v: real('ativos') }], v => num(v)),
+      grafico('Caixa acumulado da operação', 's-caixa', [{ n: 'otimista', c: 'otim', v: pares(R.otim.caixa) }, { n: 'base', c: 'base', v: pares(R.base.caixa) }, { n: 'pessimista', c: 'pess', v: pares(R.pess.caixa) }, { n: 'medido', c: 'real', v: s.filter(m => m.resultado != null).map(m => [m.mes, m.caixa]) }], v => v ? `${num(v / 1000)} mil` : '0')),
+    h('section', { class: 'bloco' }, cabeca('h2', 'Regras que mudam a estrutura ou param o plano', 's-regras'), listaRegras()),
+    h('section', { class: 'bloco' }, cabeca('h2', 'Medido contra o plano base', 's-medido'), s.length ? h('div', { class: 'rolo' }, h('table', {}, h('thead', {}, h('tr', {}, ['Mês', 'Novos', 'Ativos', 'Plano', 'Receita', 'Plano', 'Resultado', 'Caixa', 'Perda se encerrar', ''].map(x => h('th', {}, x)))),
       h('tbody', {}, s.map(m => { const i = m.mes - 1, b = R.base, t = v => v == null ? '' : num(v), r = v => v == null ? '' : reais(v); return h('tr', {}, h('th', { scope: 'row' }, m.mes), h('td', {}, t(m.novos)), h('td', {}, t(m.ativos)), h('td', { class: 'fraco' }, t(b.ativos[i])), h('td', {}, r(m.receita)), h('td', { class: 'fraco' }, r(b.receita[i])), h('td', {}, r(m.resultado)), h('td', {}, r(m.caixa)), h('td', { class: m.perda >= P.dinheiro.teto ? 'acima' : '' }, r(m.perda)), h('td', {}, h('button', { class: 'texto', type: 'button', onclick: () => abreMes(m.mes) }, 'Mudar'))); }))))
       : h('p', { class: 'vazio' }, 'Nenhum mês lançado.')));
 }
 
 function telaRiscos() {
   const PR = ['Desconhecida', 'Alta', 'Média'], IM = ['Baixo a médio', 'Médio', 'Alto', 'Muito alto'], ES = [['', 'Sem conferência'], ['calmo', 'Sem sinal'], ['atencao', 'Atenção'], ['disparou', 'Disparou']];
-  const velho = x => !x.visto || diasEntre(x.visto, hoje()) > 30, abre = r => { const el = $(`#risco-${r.id}`); el.scrollIntoView({ block: 'center' }); el.focus(); };
+  const velho = x => !x.visto || diasEntre(x.visto, hoje()) > 30, abre = r => { const el = $(`#risco-${r.id}`); el.scrollIntoView({ block: 'center' }); el.focus(); }, SINAL = { calmo: '✓', atencao: '!', disparou: '✕' };
   const devendo = P.riscos.filter(r => velho(A.riscos[r.id] || {})).length;
-  return h('div', { class: 'miolo' }, h('h1', {}, 'Riscos'), h('p', { class: 'intro' }, `Cada risco precisa de um sócio que vigia e de uma conferência por mês. ${devendo ? `${plural(devendo, 'risco está', 'riscos estão')} sem conferência nos últimos 30 dias.` : 'Todos conferidos nos últimos 30 dias.'}`),
+  return h('div', { class: 'miolo' }, cabeca('h1', 'Riscos', 's-riscos'), h('p', { class: 'intro' }, `Cada risco precisa de um sócio que vigia e de uma conferência por mês. ${devendo ? `${plural(devendo, 'risco está', 'riscos estão')} sem conferência nos últimos 30 dias.` : 'Todos conferidos nos últimos 30 dias.'}`),
     h('div', { class: 'mapa', role: 'group', 'aria-label': 'Riscos por probabilidade e impacto' }, h('span', { class: 'canto' }, 'Probabilidade'), IM.map(i => h('b', {}, i)),
-      PR.map((p, a) => [h('b', {}, p), IM.map((i, b) => h('div', { class: `calor c${Math.min(4, b + (a < 2 ? 1 : 0) + 1)}` }, P.riscos.filter(r => r.prob === p && r.impacto === i).map(r => h('button', { type: 'button', class: (A.riscos[r.id] || {}).s || '', title: r.nome, 'aria-label': `Risco ${r.num}: ${r.nome}`, onclick: () => abre(r) }, r.num))))]),
+      PR.map((p, a) => [h('b', {}, p), IM.map((i, b) => h('div', { class: `calor c${Math.min(4, b + (a < 2 ? 1 : 0) + 1)}` }, P.riscos.filter(r => r.prob === p && r.impacto === i).map(r => h('button', { type: 'button', class: (A.riscos[r.id] || {}).s || '', title: r.nome, 'aria-label': `Risco ${r.num}: ${r.nome}. ${ES.find(e => e[0] === ((A.riscos[r.id] || {}).s || ''))?.[1]}`, onclick: () => abre(r) }, r.num, SINAL[(A.riscos[r.id] || {}).s] && h('i', { 'aria-hidden': 'true' }, SINAL[A.riscos[r.id].s])))))]),
       h('span', { class: 'pe' }, 'Impacto no caixa')),
+    h('p', { class: 'legenda sinais' }, ES.map(([k, nome]) => h('span', { class: k }, h('i', { 'aria-hidden': 'true' }, SINAL[k] || ''), nome))),
     h('ul', { class: 'riscos' }, P.riscos.map(r => { const x = A.riscos[r.id] || {}; return h('li', { class: x.s || '', id: `risco-${r.id}`, tabindex: '-1' },
       h('div', { class: 'cab' }, h('b', {}, r.num), h('h2', {}, r.nome), h('span', {}, `Probabilidade ${r.prob.toLowerCase()}, impacto ${r.impacto.toLowerCase()}`)),
       h('dl', {}, [['Sinal para vigiar', r.sinal], ['Resposta', r.resposta], ['Regra de parada', r.regra]].map(([a, b]) => h('div', {}, h('dt', {}, a), h('dd', {}, b)))),
       x.nota && h('p', { class: 'nota' }, x.nota),
       h('div', { class: 'acoes' },
-        campo('Quem vigia', h('select', { id: `vigia-${r.id}`, onchange: ev => grava('riscos', r.id, { vigia: ev.target.value }) }, opcoes([['', `Sugestão: ${pessoa(r.sugere).curto}`], ...P.pessoas.filter(p => p.socio).map(p => [p.id, p.nome])], x.vigia))),
-        campo('Situação', h('select', { id: `sit-${r.id}`, onchange: ev => grava('riscos', r.id, { s: ev.target.value, visto: hoje() }) }, opcoes(ES, x.s))),
-        h('button', { type: 'button', onclick: () => grava('riscos', r.id, { visto: hoje(), s: x.s || 'calmo' }) }, 'Conferi hoje'),
-        h('button', { class: 'texto', type: 'button', onclick: () => abreNota(r.nome, x.nota, nota => grava('riscos', r.id, { nota }, { nota: x.nota })) }, x.nota ? 'Mudar anotação' : 'Anotar'),
+        campo('Quem vigia', h('select', { id: `vigia-${r.id}`, onchange: ev => grava('riscos', r.id, { vigia: ev.target.value }) }, opcoes([['', `Sugestão: ${pessoa(r.sugere).curto}`], ...gente().filter(p => p.socio).map(p => [p.id, p.lista])], x.vigia)), null, 'vigia'),
+        campo('Situação', h('select', { id: `sit-${r.id}`, onchange: ev => grava('riscos', r.id, { s: ev.target.value, visto: hoje() }) }, opcoes(ES, x.s)), null, 'sit'),
+        h('button', { type: 'button', id: `visto-${r.id}`, onclick: () => grava('riscos', r.id, { visto: hoje(), s: x.s || 'calmo' }) }, 'Conferi hoje'),
+        h('button', { class: 'texto', type: 'button', id: `anota-${r.id}`, onclick: () => abreNota(r.nome, x.nota, nota => grava('riscos', r.id, { nota }, { nota: x.nota })) }, x.nota ? 'Mudar anotação' : 'Anotar'),
         h('span', { class: velho(x) ? 'tarde' : '' }, x.visto ? `Conferido em ${dataCurta(x.visto)}` : 'Nunca conferido'))); })));
 }
 
 function telaSocios(cal) {
-  const soc = P.pessoas.filter(p => p.socio), ini = A.config.inicio?.v, m = ini && ini <= hoje() ? mesesEntre(ini, hoje()) : null, q = quotas(m), ts = todas();
+  const soc = gente().filter(p => p.socio), ini = A.config.inicio?.v, m = ini && ini <= hoje() ? mesesEntre(ini, hoje()) : null, q = quotas(m), ts = todas();
   const agora = new Date(), tri = Math.floor(agora.getMonth() / 3), chaves = [0, 1, 2].map(i => `${agora.getFullYear()}-${doisD(tri * 3 + i + 1)}`), meta = P.horas.semana * 13 * P.horas.minimo;
   const horas = Object.keys(A.horas).sort().reverse(), D = P.quotas;
-  return h('div', { class: 'miolo' }, h('div', { class: 'titulo' }, h('h1', {}, 'Sócios'), h('button', { class: 'cheio', type: 'button', onclick: () => abreHoras(hoje().slice(0, 7)) }, 'Lançar horas do mês')),
+  return h('div', { class: 'miolo' }, h('div', { class: 'titulo' }, cabeca('h1', 'Sócios', 's-socios'),
+      h('div', { class: 'botoes' }, h('button', { type: 'button', onclick: abreNomes }, P.pessoas.some(p => nomeDado(p.id)) ? 'Mudar nomes' : 'Dar nomes'), h('button', { class: 'cheio', type: 'button', onclick: () => abreHoras(hoje().slice(0, 7)) }, 'Lançar horas do mês'))),
     h('div', { class: 'socios' }, soc.map(p => { const f = chaves.reduce((s, k) => s + (A.horas[k]?.[p.id] || 0), 0), ab = ts.filter(t => !fechada(t) && t.quem.includes(p.id) && cal[t.et].estado === 'atual').length;
-      return h('section', {}, h('h2', {}, p.nome), h('p', {}, p.papel), h('p', { class: 'grande' }, `${num(f)} h`, h('small', {}, `no trimestre; o mínimo é ${num(meta)} h`)), barra(f, meta, f >= meta ? 'cheia' : ''),
+      return h('section', {}, h('h2', {}, p.nome), h('p', {}, p.nome !== p.rotulo && h('strong', {}, p.rotulo), p.papel), h('p', { class: 'grande' }, `${num(f)} h`, h('small', {}, `no trimestre; o mínimo é ${num(meta)} h`)), barra(f, meta, f >= meta ? 'cheia' : ''),
         h('button', { class: 'texto', type: 'button', onclick: () => { filtro.quem = p.id; filtro.sit = 'abertas'; filtro.texto = ''; vai('etapas'); } }, `${plural(ab, 'tarefa aberta', 'tarefas abertas')} nesta etapa`)); })),
-    h('section', { class: 'bloco' }, h('h2', {}, 'Quotas já firmadas'), h('p', { class: 'grande' }, `${num(q, q % 1 ? 2 : 0)}%`, h('small', {}, `das quotas de cada sócio${m == null ? '; conta a partir da data de início' : `, no mês ${m} do calendário`}`)),
+    h('section', { class: 'bloco' }, cabeca('h2', 'Quotas já firmadas', 's-quotas'), h('p', { class: 'grande' }, `${num(q, q % 1 ? 2 : 0)}%`, h('small', {}, `das quotas de cada sócio${m == null ? '; conta a partir da data de início' : `, no mês ${m} do calendário`}`)),
       h('div', { class: 'escala firma' }, h('i', { est: { width: `${q}%` } }), [D.inicial, D.limite].map(x => h('b', { est: { left: `${x}%` } }))),
       h('ul', { class: 'marcosq' }, [[D.carencia, `${D.inicial}% de uma vez`], [D.carencia + (D.limite - D.inicial) / D.mensal, `${D.limite}%, a ${num(D.mensal, 2)}% por mês`], [D.final, D.finalTexto]].map(([a, b]) => h('li', { class: m >= a ? 'foi' : '' }, h('b', {}, `Mês ${a}`), ` ${b}`, ini && h('small', {}, dataCurta(maisMeses(ini, a)))))), h('p', {}, D.nota)),
-    h('section', { class: 'bloco' }, h('h2', {}, 'Horas lançadas'), horas.length ? h('div', { class: 'rolo' }, h('table', {}, h('thead', {}, h('tr', {}, ['Mês', ...soc.map(p => p.curto), ''].map(x => h('th', {}, x)))),
+    h('section', { class: 'bloco' }, cabeca('h2', 'Horas lançadas', 's-horas'), horas.length ? h('div', { class: 'rolo' }, h('table', {}, h('thead', {}, h('tr', {}, ['Mês', ...soc.map(p => p.curto), ''].map(x => h('th', {}, x)))),
       h('tbody', {}, horas.map(k => h('tr', {}, h('th', { scope: 'row' }, rotMes(k)), soc.map(p => h('td', {}, A.horas[k][p.id] != null ? num(A.horas[k][p.id]) : '')), h('td', {}, h('button', { class: 'texto', type: 'button', onclick: () => abreHoras(k) }, 'Mudar'))))))) : h('p', { class: 'vazio' }, 'Nenhuma hora lançada.')));
 }
 
 function telaDiario() {
   const d = vivos('diario').sort((a, b) => a.data < b.data ? 1 : -1);
   return h('div', { class: 'miolo' }, h('div', { class: 'titulo' }, h('h1', {}, 'Diário'), h('button', { class: 'cheio', type: 'button', onclick: () => abreDecisao() }, 'Anotar uma decisão')),
-    h('section', { class: 'bloco' }, h('h2', {}, 'Decisões'), d.length ? h('ul', { class: 'decisoes' }, d.map(x => h('li', {}, h('small', {}, dataCurta(x.data)), h('div', {}, h('p', {}, x.texto), x.quem?.length ? h('small', {}, nomes(x.quem)) : null), h('button', { class: 'texto', type: 'button', onclick: () => abreDecisao(x) }, 'Mudar')))) : h('p', { class: 'vazio' }, 'Nenhuma decisão anotada. As decisões de etapa entram aqui sozinhas.')),
-    h('section', { class: 'bloco' }, h('h2', {}, 'Mudanças recentes'), listaMudancas(30)),
-    h('section', { class: 'bloco ajustes' }, h('h2', {}, 'Ajustes'),
+    h('section', { class: 'bloco' }, cabeca('h2', 'Decisões', 's-decisoes'), d.length ? h('ul', { class: 'decisoes' }, d.map(x => h('li', {}, h('small', {}, dataCurta(x.data)), h('div', {}, h('p', {}, x.texto), x.quem?.length ? h('small', {}, nomes(x.quem)) : null), h('button', { class: 'texto', type: 'button', onclick: () => abreDecisao(x) }, 'Mudar')))) : h('p', { class: 'vazio' }, 'Nenhuma decisão anotada. As decisões de etapa entram aqui sozinhas.')),
+    h('section', { class: 'bloco' }, cabeca('h2', 'Mudanças recentes', 's-mudancas'), listaMudancas(30)),
+    h('section', { class: 'bloco ajustes' }, cabeca('h2', 'Ajustes', 's-ajustes'),
       h('p', {}, h('button', { type: 'button', onclick: abreInicio }, 'Data de início'), h('button', { type: 'button', onclick: abreQuem }, 'Quem está usando'),
         h('button', { type: 'button', onclick: exporta }, 'Exportar o andamento'),
         h('label', { class: 'botao' }, 'Importar um andamento', h('input', { id: 'importa', type: 'file', accept: '.json,application/json', onchange: importa })),
@@ -658,21 +719,21 @@ function abre(titulo, corpo, salvar, extra, rotulo = 'Salvar', classe = 'cheio')
   d.replaceChildren(h('form', { method: 'dialog', onsubmit: ev => { ev.preventDefault(); if (salvar(new FormData(ev.target), ev.target) !== false) d.close(); } },
     h('h2', { id: 'caixa-titulo' }, titulo), corpo,
     h('div', { class: 'pe' }, extra, h('button', { type: 'button', onclick: () => d.close() }, 'Cancelar'), h('button', { class: classe, type: 'submit' }, rotulo))));
-  if (!d.open) d.showModal();
+  if (!d.open) { d.showModal(); $('input, select, textarea', d)?.focus(); }   // no primeiro campo, e não no "?" que vem antes dele
 }
-const marcas = (nome, lista, atual) => h('fieldset', {}, h('legend', {}, 'Responsáveis'), lista.map(p => h('label', {}, h('input', { type: 'checkbox', name: nome, value: p.id, checked: atual.includes(p.id) }), p.nome)));
+const marcas = (nome, lista, atual, chave, rot = 'Responsáveis') => h('fieldset', { 'aria-labelledby': `l-${nome}` }, h('legend', {}, rotulo(h('span', { id: `l-${nome}` }, rot), nome, rot, chave)), lista.map(p => h('label', {}, h('input', { type: 'checkbox', name: nome, value: p.id, checked: atual.includes(p.id) }), p.lista)));
 
 function abreTarefa(id) {
   const t = tarefa(id), cal = calendario(), p = prazo(t, cal), e = etapa(t.et), abertas = t.decide ? condicoes(t.et, cal).filter(x => x.estado !== 'segue') : [];
   const apaga = t.extra || A.extras[id] ? h('button', { class: 'texto perigo', type: 'button', onclick: () => { grava('extras', id, { apagado: true }); $('#caixa').close(); } }, 'Apagar') : null;
   abre(t.titulo, [
     t.como && h('p', {}, t.como),
-    h('p', { class: 'meta' }, h('span', {}, e.nome), t.fonte && h('span', {}, fonteDe(t.fonte)), h('span', {}, `prazo ${t.sug ? 'sugerido' : 'do plano'}: ${p.texto}`)),
+    h('p', { class: 'meta' }, h('span', {}, e.nome), t.fonte && h('span', {}, fonteDe(t.fonte)), h('span', {}, p.texto === 'sem prazo' ? p.texto : `prazo ${t.prazoNovo || t.extra || A.extras[id] ? 'de vocês' : t.sug ? 'sugerido' : 'do plano'}: ${p.texto}`)),
     abertas.length ? h('div', { class: 'aviso' }, h('strong', {}, `${plural(abertas.length, 'condição ainda aberta', 'condições ainda abertas')}. A regra escrita manda parar se uma falhar.`), h('ul', {}, abertas.map(x => h('li', {}, `${x.nome}: ${NOMECOND[x.estado].toLowerCase()}`)))) : null,
     t.decide ? campo('Decisão', h('select', { name: 'res', id: 'd-res' }, opcoes([['', 'Ainda não decidida'], ['segue', 'Segue para a próxima etapa'], ['para', 'Para aqui']], t.s === 'feito' ? t.res : '')))
       : campo('Situação', h('select', { name: 's', id: 'd-s' }, opcoes(SIT, t.s))),
-    h('div', { class: 'dupla' }, campo(t.decide ? 'Data da decisão' : 'Concluída em', h('input', { type: 'date', name: 'feitoEm', id: 'd-feito', valor: t.feitoEm || '' })), campo('Prazo próprio', h('input', { type: 'date', name: 'prazo', id: 'd-prazo', valor: t.prazoNovo || '' }), 'Vazio usa o prazo do painel.')),
-    marcas('quem', P.pessoas, t.quem),
+    h('div', { class: 'dupla' }, campo(t.decide ? 'Data da decisão' : 'Concluída em', h('input', { type: 'date', name: 'feitoEm', id: 'd-feito', valor: t.feitoEm || '' }), null, t.decide ? 'd-decisao' : 'd-feito'), campo('Prazo próprio', h('input', { type: 'date', name: 'prazo', id: 'd-prazo', valor: t.prazoNovo || '' }), 'Vazio usa o prazo do painel.')),
+    marcas('quem', gente(), t.quem, 'd-quem'),
     campo('Anotação', h('textarea', { name: 'nota', id: 'd-nota', rows: 3 }, t.nota || '')),
     campo('Endereço da prova', h('input', { type: 'url', name: 'prova', id: 'd-prova', placeholder: 'https://', pattern: 'https://.*', valor: t.prova || '' }), 'Parecer, resposta, proposta, planilha.'),
   ], f => {
@@ -687,7 +748,7 @@ function abreTarefa(id) {
 }
 function abreNova(et) {
   abre(`Nova tarefa em ${etapa(et).nome}`, [campo('Tarefa', h('input', { name: 'titulo', id: 'n-titulo', required: true, maxlength: 160 })), campo('Como fazer', h('textarea', { name: 'como', id: 'n-como', rows: 3 })),
-    campo('Prazo', h('input', { type: 'date', name: 'prazo', id: 'n-prazo' })), marcas('quem', P.pessoas, eu ? [eu] : [])],
+    campo('Prazo', h('input', { type: 'date', name: 'prazo', id: 'n-prazo' })), marcas('quem', gente(), eu ? [eu] : [], 'n-quem')],
   f => { grava('extras', `x-${novoId()}`, { et, grupo: 'Acrescentadas', titulo: f.get('titulo').trim(), como: f.get('como').trim(), prazo: f.get('prazo') || null, quem: f.getAll('quem') }); });
 }
 function abreGasto(x) {
@@ -696,7 +757,7 @@ function abreGasto(x) {
   abre(x ? 'Mudar o lançamento' : 'Lançar gasto ou aporte', [
     campo('O que é', h('select', { name: 'item', id: 'g-item' }, h('option', { value: 'aporte', selected: sel === 'aporte' }, 'Aporte de um sócio'), grupos)),
     h('div', { class: 'dupla' }, campo('Valor em reais', h('input', { name: 'valor', id: 'g-valor', inputmode: 'decimal', required: true, valor: x ? num(x.valor, 2) : '' }), 'Zero, se saiu de graça.'), campo('Data', h('input', { type: 'date', name: 'data', id: 'g-data', required: true, valor: x?.data || hoje() }))),
-    campo('Sócio, se for aporte', h('select', { name: 'quem', id: 'g-quem' }, opcoes(P.pessoas.filter(p => p.socio).map(p => [p.id, p.nome]), x?.quem || eu))),
+    campo('Sócio, se for aporte', h('select', { name: 'quem', id: 'g-quem' }, opcoes(gente().filter(p => p.socio).map(p => [p.id, p.lista]), x?.quem || eu))),
     campo('Descrição', h('input', { name: 'desc', id: 'g-desc', maxlength: 160, valor: x?.desc || '' }))],
   (f, form) => {
     const v = lerNumero(f.get('valor')), i = f.get('item');
@@ -708,11 +769,11 @@ function abreGasto(x) {
 function abreMes(m) {
   const g = A.meses[m], x = g && !g.apagado ? g : {}, b = P.rampa.base, ref = { novos: b.novos, ativos: b.ativos, receita: b.receita, variaveis: b.variavel, fixos: b.fixo };
   const cs = P.camposMes.filter(c => !c.so || c.so === m), noPlano = c => ref[c.id]?.[m - 1] != null && `No plano: ${c.tipo === 'rs' ? reais(ref[c.id][m - 1]) : num(ref[c.id][m - 1])}.`;
-  abre(`Números do mês ${m}`, [h('p', {}, 'Custos variáveis incluem o custo de trazer clientes. Resultado, caixa, perda e gatilhos saem sozinhos.'),
+  abre(`Números do mês ${m}`, [h('p', {}, 'Resultado, caixa, perda e gatilhos saem sozinhos destes números.'),
     h('div', { class: 'dupla' }, cs.map(c => campo(c.rot, c.tipo === 'sn' ? h('select', { name: c.id, id: `m-${c.id}` }, opcoes(SIMNAO, x[c.id])) : h('input', { name: c.id, id: `m-${c.id}`, inputmode: 'decimal', valor: mostra(x[c.id]) }), [c.ajuda, noPlano(c)].filter(Boolean).join(' '))))],
   (f, form) => {
     const r = {};
-    for (const c of cs) { const v = c.tipo === 'sn' ? f.get(c.id) || null : lerNumero(f.get(c.id)); if (Number.isNaN(v)) return recusa(form.elements[c.id], SONUMEROS); r[c.id] = v; }
+    for (const c of cs) { const v = c.tipo === 'sn' ? f.get(c.id) || null : lerNumero(f.get(c.id)), erro = Number.isNaN(v) ? SONUMEROS : c.tipo !== 'sn' && limite(c, v); if (erro) return recusa(form.elements[c.id], erro); r[c.id] = v; }
     if (r.analistas > (r.fixos ?? 0)) return recusa(form.elements.analistas, 'Passa dos custos fixos, e este custo já está dentro deles.');
     if (x !== g && Object.values(r).every(v => v == null)) return recusa(form.elements[cs[0].id], 'Digite pelo menos um número do mês.');
     // Mês apagado e lançado de novo começa limpo: os números antigos não voltam nos campos deixados em branco.
@@ -720,20 +781,20 @@ function abreMes(m) {
   }, x === g && h('button', { class: 'texto perigo', type: 'button', onclick: () => { grava('meses', String(m), { apagado: true }); $('#caixa').close(); } }, 'Apagar'));
 }
 function abreHoras(k) {
-  const soc = P.pessoas.filter(p => p.socio); let via = { ...A.horas[k] };
+  const soc = gente().filter(p => p.socio); let via = { ...A.horas[k] };
   const caixas = soc.map(p => h('input', { name: p.id, id: `h-${p.id}`, inputmode: 'decimal', valor: mostra(via[p.id]), oninput: ev => { ev.target.dataset.digitado = '1'; } }));
   // Trocar o mês traz as horas já lançadas nele, sem mexer no que a pessoa acabou de digitar.
   const troca = ev => { via = { ...A.horas[ev.target.value] }; for (const c of caixas) if (!c.dataset.digitado) c.value = mostra(via[c.name]); };
   abre('Horas do mês', [campo('Mês', h('input', { type: 'month', name: 'mes', id: 'h-mes', required: true, valor: k, onchange: troca })), h('p', {}, `O combinado é de ${P.horas.semana} horas por semana para cada sócio, cerca de ${num(P.horas.semana * 52 / 12)} por mês.`),
-    h('div', { class: 'dupla' }, soc.map((p, i) => campo(p.nome, caixas[i])))],
+    h('div', { class: 'dupla' }, soc.map((p, i) => campo(p.nome, caixas[i], null, 'h-socio')))],
   (f, form) => {
     if (!/^\d{4}-\d{2}$/.test(f.get('mes'))) return recusa(form.elements.mes, 'Escolha o mês, como 2027-01.');
-    const r = {}; for (const c of caixas) { r[c.name] = lerNumero(c.value); if (Number.isNaN(r[c.name])) return recusa(c, SONUMEROS); }
+    const r = {}; for (const c of caixas) { r[c.name] = lerNumero(c.value); if (Number.isNaN(r[c.name])) return recusa(c, SONUMEROS); if (r[c.name] < 0 || r[c.name] > 744) return recusa(c, 'Digite as horas do mês, de 0 a 744.'); }
     grava('horas', f.get('mes'), r, via);
   });
 }
 function abreDecisao(x) {
-  abre(x ? 'Mudar a decisão' : 'Anotar uma decisão', [campo('O que foi decidido', h('textarea', { name: 'texto', id: 'x-texto', rows: 4, required: true }, x?.texto || '')), campo('Data', h('input', { type: 'date', name: 'data', id: 'x-data', required: true, valor: x?.data || hoje() })), marcas('quem', P.pessoas.filter(p => p.socio), x?.quem || P.pessoas.filter(p => p.socio).map(p => p.id))],
+  abre(x ? 'Mudar a decisão' : 'Anotar uma decisão', [campo('O que foi decidido', h('textarea', { name: 'texto', id: 'x-texto', rows: 4, required: true }, x?.texto || '')), campo('Data', h('input', { type: 'date', name: 'data', id: 'x-data', required: true, valor: x?.data || hoje() })), marcas('quem', gente().filter(p => p.socio), x?.quem || P.pessoas.filter(p => p.socio).map(p => p.id), 'x-quem', 'Quem decidiu')],
     f => { grava('diario', x?.id || novoId(), { texto: f.get('texto').trim(), data: f.get('data'), quem: f.getAll('quem') }, x || {}); },
     x && h('button', { class: 'texto perigo', type: 'button', onclick: () => { grava('diario', x.id, { apagado: true }); $('#caixa').close(); } }, 'Apagar'));
 }
@@ -744,8 +805,18 @@ function abreInicio() {
     f => { grava('config', 'inicio', { v: f.get('v') || null }, via); });
 }
 function abreQuem() {
-  abre('Quem está usando', campo('Nome', h('select', { name: 'eu', id: 'q-eu' }, opcoes(P.pessoas.map(p => [p.id, p.nome]), eu)), 'Aparece ao lado de cada mudança.'),
+  abre('Quem está usando', campo('Nome', h('select', { name: 'eu', id: 'q-eu' }, opcoes(gente().map(p => [p.id, p.lista]), eu)), 'Aparece ao lado de cada mudança.'),
     f => { eu = f.get('eu'); guarda.por('painel.quem', eu, true); desenha(); });
+}
+function abreNomes() {
+  const via = Object.fromEntries(P.pessoas.map(p => [p.id, nomeDado(p.id)]));
+  abre('Nomes', [h('p', {}, `O nome aparece no lugar do rótulo em todas as telas; vazio, volta o rótulo. Só quem entra no painel vê. Os textos do plano continuam com o rótulo, como ${P.pessoas[0].nome}: a tela Sócios mostra quem é quem.`),
+    h('div', { class: 'dupla' }, P.pessoas.map(p => campo(p.nome, h('input', { name: p.id, id: `z-${p.id}`, maxlength: 24, autocomplete: 'off', valor: via[p.id] }), null, 'nome')))],
+  (f, form) => {
+    const novo = P.pessoas.map(p => [p.id, f.get(p.id).trim().replace(/\s+/g, ' ')]), usados = new Set();
+    for (const [id, v] of novo) { const k = v.toLowerCase(); if (v && usados.has(k)) return recusa(form.elements[id], 'Este nome já está em outra pessoa.'); usados.add(k); }
+    for (const [id, v] of novo) grava('config', `nome-${id}`, { v: v || null }, { v: via[id] });
+  });
 }
 function exporta() {
   const a = h('a', { href: URL.createObjectURL(new Blob([JSON.stringify(A, null, 1)], { type: 'application/json' })), download: `andamento_${hoje()}.json` });
@@ -767,33 +838,56 @@ function apagaTudo() {
     A = vazio(); eu = ''; avisa('Só neste navegador'); desenha(); recado('Tudo apagado. O painel voltou ao começo.');
   }, null, 'Apagar tudo', 'cheio mau');
 }
+// Com mudança por salvar, envia primeiro, e o fim de enviar() termina a saída. A caixa segura a página nesse meio-tempo,
+// para ninguém digitar algo que se perderia; fechá-la é desistir de sair.
 function sai() {
-  if (sujo) { recado('Ainda há mudança sem salvar. Espere aparecer “Salvo” e saia de novo.'); return; }
+  if (!sujo) return encerra();
+  saindo = true;
+  abre('Salvando antes de sair…', h('p', { role: 'status' }, 'As últimas mudanças estão indo para o GitHub. O painel fecha sozinho quando elas chegarem.'), encerra, null, 'Sair sem salvar', 'cheio mau');
+  clearTimeout(relogio); enviar();
+}
+function encerra() {
+  clearTimeout(relogio); sujo = false;   // sem mudança pendente, o navegador não pergunta de novo
   for (const k of ['painel.chave', 'painel.repo', 'painel.quem', rascunho()]) guarda.tirar(k);
-  location.hash = ''; location.reload();
+  conexao = null; if ($('#caixa').open) $('#caixa').close();
+  poeTela(h('main', { class: 'porta' }, h('p', {}, 'Saindo…')));   // os dados somem na hora, mesmo sem internet
+  history.replaceState(null, '', location.pathname); location.reload();
 }
 
 /* ---------------------------------------------------------------- desenho e navegação */
+// Símbolo e mascote vêm com os dados do plano: na página aberta, antes da entrada, não há marca nenhuma.
+const imagem = nome => P.marca?.[nome] && h('img', { class: nome, src: P.marca[nome], alt: '' });
+function vesteAba() {   // nome e símbolo na aba do navegador
+  document.title = `Painel ${P.titulo}`;
+  if (P.marca && !$('link[rel=icon]')) document.head.append(h('link', { rel: 'icon', href: P.marca.simbolo }));
+}
 const DESENHOS = { agora: telaAgora, etapas: telaEtapas, testes: telaTestes, dinheiro: telaDinheiro, operacao: telaOperacao, riscos: telaRiscos, socios: telaSocios, diario: telaDiario };
 function vai(tela, ancora) { if (location.hash === `#${tela}`) desenha(); else location.hash = tela; if (ancora) setTimeout(() => $(`#et-${ancora}`)?.scrollIntoView(), 60); }
 // Ao tirar da tela um campo em que se digita, o Chrome dispara change nele: sem esta trava, gravaria o número pela metade.
 let telaAnterior = null, trocando = false;
 function poeTela(...x) { trocando = true; $('#raiz').replaceChildren(...x); trocando = false; }
+// O campo grava ao perder o foco, e isso redesenha a tela. Com o mouse ainda apertado num botão, trocá-lo faria o clique
+// se perder: o desenho espera soltar.
+let apertado = false, devendo = false;
+const solta = () => setTimeout(() => { apertado = false; if (devendo) desenha(); });
 function desenha() {
-  if (!P || (!LOCAL && !conexao)) return;
+  devendo = apertado;
+  if (apertado || !P || (!LOCAL && !conexao)) return;
   const tela = TELAS.some(t => t[0] === location.hash.slice(1)) ? location.hash.slice(1) : 'agora', at = document.activeElement;
   if (at?.dataset.digitado && telaAnterior !== tela && $('#raiz').contains(at)) at.dispatchEvent(new Event('change'));   // saiu da tela: vale o que digitou
-  const cal = calendario(), foco = at?.id && $('#raiz').contains(at) ? { id: at.id, v: at.dataset.digitado ? at.value : null, a: at.selectionStart, b: at.selectionEnd } : null, y = scrollY;
-  const corpo = DESENHOS[tela](cal);
+  const cal = calendario(), foco = at?.id && $('#raiz').contains(at) ? { id: at.id, v: at.dataset.digitado ? at.value : null, a: at.selectionStart, b: at.selectionEnd, i: at.matches('.marca') ? [...document.querySelectorAll('.marca')].indexOf(at) : -1 } : null, y = scrollY;
+  const corpo = DESENHOS[tela](cal), [nome, final] = P.titulo.split('.'), ajuda = bolha && $('#raiz').contains(bolha) && bolha.id;
   poeTela(
-    h('header', { class: 'topo' }, h('div', { class: 'miolo' }, h('p', { class: 'marca-nome' }, h('strong', {}, P.titulo), h('span', {}, P.subtitulo)),
-      h('p', { class: 'estado' }, h('span', { id: 'situacao' }, situacao), h('button', { type: 'button', onclick: abreQuem }, pessoa(eu)?.nome || 'Quem é você?'))),
-      h('nav', { class: 'miolo', 'aria-label': 'Telas' }, TELAS.map(([a, b]) => h('a', { href: `#${a}`, 'aria-current': a === tela ? 'page' : null }, b)))),
+    h('header', { class: 'topo' }, h('div', { class: 'miolo' }, h('p', { class: 'marca-nome' }, imagem('simbolo'), h('strong', {}, nome, final && h('i', {}, `.${final}`)), h('span', {}, P.subtitulo)),
+      h('p', { class: 'estado' }, h('span', { id: 'situacao' }, situacao), h('button', { id: 't-quem', type: 'button', onclick: abreQuem }, pessoa(eu)?.nome || 'Quem é você?'),
+        !LOCAL && h('button', { id: 't-sair', type: 'button', onclick: sai }, 'Sair'))),
+      h('nav', { class: 'miolo', 'aria-label': 'Telas' }, TELAS.map(([a, b]) => h('a', { id: `tela-${a}`, href: `#${a}`, 'aria-current': a === tela ? 'page' : null }, b)))),
     h('main', { class: `tela-${tela}` }, corpo),
     h('footer', { class: 'miolo' }, `Regras e números: ${P.fonte}.`));
   if (telaAnterior === tela) scrollTo(0, y); else { scrollTo(0, 0); $('nav [aria-current]')?.scrollIntoView({ inline: 'center', block: 'nearest' }); }
   telaAnterior = tela;
-  const el = foco && document.getElementById(foco.id);
+  if (ajuda) { bolha = null; document.getElementById(ajuda)?.showPopover(); requestAnimationFrame(acompanha); }   // os gráficos entram no quadro seguinte e empurram o que vem abaixo
+  const el = foco && (document.getElementById(foco.id) || document.querySelectorAll('.marca')[foco.i]);   // a tarefa concluída sai da lista: vale a que ficou no lugar
   if (!el) return;
   if (foco.v != null) {   // valor posto por código não dispara change: ao sair do campo, o painel dispara
     el.value = foco.v; el.dataset.digitado = '1';
@@ -841,18 +935,25 @@ async function conecta() {
   const plano = await lePlano();
   let pend = null; try { pend = JSON.parse(guarda.ler(rascunho()) || 'null'); } catch { /* rascunho ilegível */ }
   A = junta(vazio(), pend); await baixa(); P = plano; sujo = !!pend;
-  document.title = `Painel ${P.titulo}`; avisa('Salvo'); desenha(); if (sujo) enviar(); if (!eu) abreQuem();
+  vesteAba(); avisa('Salvo'); desenha(); if (sujo) enviar(); if (!eu) abreQuem();
 }
 function erroGeral(e) { poeTela(h('main', { class: 'porta' }, h('h1', {}, 'O painel não abriu'), h('p', {}, `Erro: ${e.message}`))); }
 
 async function comeca() {
   addEventListener('hashchange', desenha);
+  addEventListener('pointerdown', ev => { apertado = ev.button === 0 && !!ev.target.closest?.('button, a, summary, label, select'); }, true);
+  for (const tipo of ['pointerup', 'pointercancel', 'contextmenu', 'keydown']) addEventListener(tipo, solta, true);
+  // A lista nativa de um seletor pode engolir o soltar do mouse: a escolha ou o próximo movimento também contam.
+  addEventListener('change', ev => { if (ev.target.tagName === 'SELECT') solta(); }, true);
+  addEventListener('pointermove', ev => { if (apertado && !ev.buttons) solta(); }, true);
+  $('#caixa').addEventListener('close', () => { saindo = false; if (bolha?.isConnected) bolha.hidePopover(); });
+  for (const tipo of ['scroll', 'resize']) addEventListener(tipo, acompanha, { capture: true, passive: true });
   let larg = innerWidth, r = 0;
   addEventListener('resize', () => { if (innerWidth !== larg) { larg = innerWidth; clearTimeout(r); r = setTimeout(desenha, 150); } });
   addEventListener('beforeunload', ev => { if (!LOCAL && sujo) ev.preventDefault(); });
   document.addEventListener('visibilitychange', atualiza); setInterval(atualiza, 120000);
   if (LOCAL) {
-    P = JSON.parse(embutido.textContent);
+    P = JSON.parse(embutido.textContent); vesteAba();
     for (const k of ['painel.andamento', 'painel.eu']) guarda.tirar(k);   // nomes de antes, só com cliques de teste
     A = junta(vazio(), leLocal());
     addEventListener('storage', ev => { if (ev.key === 'painel.local') { A = junta(vazio(), leLocal()); desenha(); } });   // outra aba mudou
@@ -864,6 +965,6 @@ async function comeca() {
   try { await conecta(); } catch (e) { conexao = null; entradaChave(e.message); }
 }
 
-if (typeof globalThis.__testePainel === 'function') globalThis.__testePainel({ poe: (p, a) => { P = p; A = a || vazio(); }, julga, serie, avaliaRegras, quotas, junta, muda, custoDe, posicaoDinheiro, lerNumero, calendario, conta, vazio, maisMeses, mesesEntre });
+if (typeof globalThis.__testePainel === 'function') globalThis.__testePainel({ poe: (p, a) => { P = p; A = a || vazio(); }, julga, serie, avaliaRegras, quotas, junta, muda, custoDe, posicaoDinheiro, lerNumero, calendario, conta, vazio, maisMeses, mesesEntre, limite, semMedida, condicoes, mudancas });
 else comeca().catch(erroGeral);
 })();
