@@ -27,6 +27,7 @@ const doisD = n => String(n).padStart(2, '0');
 const isoDe = d => `${d.getFullYear()}-${doisD(d.getMonth() + 1)}-${doisD(d.getDate())}`;
 const deIso = s => { const [a, m, d] = s.split('-').map(Number); return new Date(a, m - 1, d); };
 const hoje = () => isoDe(new Date());
+const ehData = s => typeof s === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(s) && isoDe(deIso(s)) === s;   // o andamento importado pode trazer qualquer coisa
 const maisDias = (s, n) => { const d = deIso(s); d.setDate(d.getDate() + n); return isoDe(d); };
 const maisMeses = (s, n) => { const d = deIso(s), dia = d.getDate(); d.setDate(1); d.setMonth(d.getMonth() + n);
   d.setDate(Math.min(dia, new Date(d.getFullYear(), d.getMonth() + 1, 0).getDate())); return isoDe(d); };
@@ -225,10 +226,42 @@ function tarefa(id) {
   const base = P.tarefas.find(t => t.id === id) || A.extras[id];
   return base && une({ id, ...base });
 }
+// Responsável é um sócio só: o escolhido no painel ou, sem escolha, o único sócio da tarefa. A sugestão do plano nunca vale
+// sozinha, para não tirar a tarefa da lista dos outros sem ninguém ter decidido. Decisão de etapa é de todos.
+const ehSocio = id => P.pessoas.some(p => p.socio && p.id === id);
+const socioUnico = ids => { const s = ids.filter(ehSocio); return s.length === 1 ? s[0] : null; };
+const lista = v => Array.isArray(v) && v.length ? v : null;   // andamento importado pode trazer qualquer coisa
+const mesmos = (a, b) => String([...new Set(a)].sort()) === String([...new Set(b)].sort());
+function donoDe(base, guardado) {
+  const quem = lista(guardado?.quem) || lista(base.quem) || [];
+  const dono = base.decide ? null : ehSocio(guardado?.puxa) ? guardado.puxa : socioUnico(quem);
+  const s = base.sugere, sugere = !dono && !base.decide && ehSocio(s) && (quem.includes(s) || !quem.some(ehSocio)) ? s : null;
+  return { dono, sugere, participam: quem.filter(i => i !== dono), envolvidos: dono && !quem.includes(dono) ? [dono, ...quem] : quem };
+}
+// O que a caixa da tarefa grava: a lista de pessoas (null = as do plano) e o responsável (null = sai pela regra).
+function escolhaDaTarefa(padrao, guardado, lead, marcados) {
+  const atual = lista(guardado?.quem), outros = marcados.filter(i => i !== lead);
+  // Marcas iguais às da lista gravada ficam como ela está: salvar só a anotação não pode reescrever as pessoas.
+  const igualAtual = atual && mesmos(marcados, atual) && (!lead || atual.includes(lead) || lead === guardado.puxa);
+  const quem = igualAtual ? atual : mesmos(outros, padrao.filter(i => i !== lead)) ? null : lead ? [...outros, lead] : lista(outros);
+  return { quem, puxa: !lead || (lead === socioUnico(quem || padrao) && guardado?.puxa !== lead) ? null : lead };
+}
+// Caixa da etapa: grava só a linha com escolha, de tarefa ainda aberta e em que ninguém mexeu no responsável desde a abertura.
+// linhas = [{ id, puxa }], o valor de cada seletor; abertura = { id: puxa gravado quando a caixa abriu }.
+function aConfirmar(linhas, abertura) {
+  const gravar = []; let pulou = 0;
+  for (const { id, puxa } of linhas) {
+    const t = tarefa(id);
+    if (!ehSocio(puxa) || !t || t.decide || t.apagado || fechada(t)) continue;
+    // Vale também o responsável que surgiu pela regra (os participantes mudaram) com a caixa aberta.
+    if (igual(t.puxa, abertura[id]) && (!t.dono || t.dono === abertura[id])) gravar.push({ id, puxa, antes: abertura[id] ?? null }); else pulou++;
+  }
+  return { gravar, pulou };
+}
 function une(base) {
-  const x = A.tarefas[base.id] || {};
+  const x = A.tarefas[base.id] || {}, minha = lista(x.quem);
   return { ...base, s: x.s || 'fazer', res: x.res, feitoEm: x.feitoEm, nota: x.nota, prova: x.prova, prazoNovo: x.prazo,
-    quem: x.quem?.length ? x.quem : base.quem, quemMudou: !!x.quem?.length };
+    quem: minha || base.quem, quemMudou: !!minha, puxa: x.puxa ?? null, ...donoDe(base, x) };
 }
 const todas = () => [...P.tarefas, ...vivos('extras').map(x => ({ ...x, extra: true }))].map(une);
 
@@ -256,13 +289,13 @@ function calendario() {
 // Resposta de fora com prazo próprio, contado do dia em que o pedido foi feito. Os textos vêm do plano.
 function espera(cal) {
   const w = P.espera, de = w && tarefa(w.de), ate = w && tarefa(w.ate);
-  if (!w || de.s !== 'feito' || !de.feitoEm || fechada(ate) || cal[w.et].estado === 'parou') return null;
+  if (!w || de.s !== 'feito' || !ehData(de.feitoEm) || fechada(ate) || cal[w.et].estado === 'parou') return null;
   const fim = maisDias(de.feitoEm, w.semanas * 7), n = Math.max(1, Math.min(w.semanas, Math.floor(diasEntre(de.feitoEm, hoje()) / 7) + 1));
   const estado = hoje() > fim ? 'acabou' : cal[w.et].fim && hoje() > cal[w.et].fim ? 'reenvia' : 'corre';
   return { estado, n, fim, curto: estado === 'acabou' ? 'Prazo vencido' : `Semana ${n} de ${w.semanas}`, texto: w[estado].replace('{data}', dataCurta(fim)) };
 }
 function prazo(t, cal) {
-  if (t.prazoNovo) return { data: t.prazoNovo, texto: dataCurta(t.prazoNovo) };
+  if (ehData(t.prazoNovo)) return { data: t.prazoNovo, texto: dataCurta(t.prazoNovo) };
   // Passado o prazo da etapa, a resposta e a decisão ainda têm até o fim da espera.
   const w = P.espera && t.et === P.espera.et && (t.id === P.espera.ate || t.decide) && espera(cal);
   if (w && w.estado === 'reenvia') return { data: w.fim, texto: dataCurta(w.fim) };
@@ -324,6 +357,10 @@ const limite = (c, n) => n == null ? '' : n < 0 ? 'Não pode ser negativo.' : c.
 const soma = l => l.reduce((s, x) => s + x.valor, 0);
 const gastosDe = et => vivos('gastos').filter(g => g.tipo !== 'aporte' && g.et === et);
 const gastoDe = et => soma(gastosDe(et));
+// O que a tela Dinheiro e a pauta apontam num lançamento.
+const semPagador = g => g.tipo !== 'aporte' && !g.quem && g.valor > 0;
+const semRecibo = g => g.tipo !== 'aporte' && g.valor > 0 && !/^https:\/\//.test(g.recibo || '');
+const doBolso = (gs, id) => soma(gs.filter(g => g.tipo !== 'aporte' && g.quem === id));
 const antes = () => P.etapas.filter(e => e.tipo === 'semanas');
 // Item sem lançamento entra pelo previsto: esquecer de lançar não pode esconder risco. Enquanto a etapa não é
 // decidida, um pagamento parcial também não apaga o resto do que o item ainda vai custar.
@@ -437,13 +474,21 @@ function acompanha() {   // a tela ou a caixa rolou: a bolha vai junto e fecha s
   if (r.bottom < c.top || r.top > c.bottom) bolha.hidePopover(); else situa(bolha);
 }
 const rotulo = (el, ...x) => h('div', { class: 'rotulo' }, el, dica(...x));
-const cabeca = (tag, texto, chave) => rotulo(h(tag, {}, texto), chave, texto);
+const cabeca = (tag, texto, chave, at) => rotulo(h(tag, at, texto), chave, texto);
 function campo(rot, ctl, nota, chave) {
   const c = ctl.id ? ctl : $('[id]', ctl);
   if (nota) c.setAttribute('aria-describedby', `nota-${c.id}`);
   return h('div', { class: 'campo' }, rotulo(h('label', { for: c.id }, rot), c.id, rot, chave), nota && h('small', { id: `nota-${c.id}` }, nota), ctl);
 }
 
+// Quem puxa e quem participa, sempre em palavras: o papel não pode depender só de cor ou de negrito.
+function quemFaz(t) {
+  if (t.decide) return h('span', {}, 'Todos os sócios');
+  if (!t.dono) return [selo('sem-dono', 'Sem responsável'), t.quem.length > 0 && h('span', {}, nomes(t.quem))];
+  const com = t.participam, socios = P.pessoas.filter(p => p.socio).length, outros = socios > 2 && com.length === socios - 1 && com.every(ehSocio);
+  return h('span', {}, `Responsável: ${nomes([t.dono])}${com.length ? ` · com ${outros ? 'os outros sócios' : nomes(com)}` : ''}`);
+}
+const semDono = (ts, et) => ts.filter(t => t.et === et && !t.decide && !t.dono && !fechada(t));
 function linhaTarefa(t, cal, curta) {
   const p = prazo(t, cal), tarde = atrasada(t, cal);
   return h('li', { class: `tarefa s-${t.s}${t.decide ? ' decide' : ''}` },
@@ -458,7 +503,7 @@ function linhaTarefa(t, cal, curta) {
         t.s !== 'fazer' && t.s !== 'feito' && selo(t.s, SIT.find(x => x[0] === t.s)[1]),
         t.decide && t.s === 'feito' && selo(t.res === 'para' ? 'para' : 'segue', t.res === 'para' ? 'Parou' : 'Segue'),
         t.trava && selo('trava', 'Condição para seguir'),
-        h('span', {}, nomes(t.quem)),
+        quemFaz(t),
         !curta && t.fonte && h('span', {}, fonteDe(t.fonte)),
         t.nota && h('span', { class: 'nota' }, t.nota),
         t.prova && /^https:\/\//.test(t.prova) && h('a', { href: t.prova, target: '_blank', rel: 'noopener noreferrer' }, 'prova'))),
@@ -480,6 +525,8 @@ function condicoes(et, cal) {
 }
 const NOMECOND = { segue: 'Cumprida', aberta: 'Aberta', parado: 'Parada', para: 'Parou', cinza: 'Zona cinzenta', falta: 'Falta medir', venceu: 'Sem medida no prazo' };
 const dizCond = x => x.diz || NOMECOND[x.estado];
+// Sem medida no prazo ninguém mediu nada: o texto de reprovação do plano afirmaria um resultado que não houve.
+const textoVenceu = fim => `O prazo da etapa passou em ${dataCurta(fim)}: sem medida, conta como reprovado.`;
 
 function trilho(cal, tudo) {
   const ts = todas(), es = antes().filter(e => tudo || ['atual', 'parou'].includes(cal[e.id].estado));
@@ -502,7 +549,7 @@ function trilhoMeses(cal) {
 }
 
 // Os campos mudados por último, quando a situação não foi um deles: "anotação e prazo".
-const CAMPOS = { nota: 'anotação', prazo: 'prazo', quem: 'responsável', prova: 'endereço da prova' };
+const CAMPOS = { nota: 'anotação', prazo: 'prazo', puxa: 'responsável', quem: 'participantes', prova: 'endereço da prova' };
 const mudou = x => { const k = Object.keys(x.t || {}).filter(c => x.t[c] === x.em); return k.includes('s') ? '' : k.filter(c => CAMPOS[c]).map(c => CAMPOS[c]).join(', ').replace(/, ([^,]*)$/, ' e $1'); };
 function mudancas(n) {   // sem n, todas
   const r = [];
@@ -515,7 +562,13 @@ function mudancas(n) {   // sem n, todas
     meses: (id, x) => x.apagado ? `Mês ${id} apagado` : `Números do mês ${id}`,
     riscos: id => { const k = P.riscos.find(x => x.id === id); return k && `Risco: ${k.nome}`; },
     horas: id => `Horas de ${rotMes(id)}`,
-    diario: (id, x) => `Decisão ${x.apagado ? 'apagada' : 'anotada'}: ${x.texto}`,
+    diario: (id, x) => {
+      if (!ehReuniao(x)) return `Decisão ${x.apagado ? 'apagada' : 'anotada'}: ${x.texto}`;
+      if (x.apagado) return 'Registro de reunião apagado';
+      // Tirar o retrato de uma reunião antiga não é novidade para ninguém.
+      const k = Object.keys(x.t || {}).filter(c => x.t[c] === x.em);
+      return !(k.length === 1 && k[0] === 'visto') && ehData(x.data) && `Reunião registrada: ${dataCurta(x.data)}`;
+    },
     config: (id, x) => { const p = P.pessoas.find(q => id === `nome-${q.id}`); return id === 'inicio' ? 'Data de início do plano' : p && `Nome de ${p.nome}: ${x.v || 'sem nome'}`; },
   };
   for (const c of COLECOES) for (const [id, x] of Object.entries(A[c])) { const s = x.em && diz[c](id, x); if (s) r.push({ em: x.em, por: x.por || '', s, volta: x.apagado && [c, id] }); }
@@ -568,13 +621,107 @@ function medidorTeto(cal) {
       : `${d.hoje ? 'Conta só o que foi lançado. ' : ''}Cada traço marca o previsto ao fim de uma etapa.`), h('span', {}, `Teto: ${reais(T)}`)));
 }
 
+/* ---------------------------------------------------------------- reunião */
+// A reunião é um item do diário com identificador pela data: dois sócios que registram a mesma juntam num só.
+const ehReuniao = x => x?.reuniao === true;
+const decisoes = () => vivos('diario').filter(x => !ehReuniao(x));
+const reunioes = () => vivos('diario').filter(x => ehReuniao(x) && ehData(x.data)).sort((a, b) => a.data < b.data ? 1 : -1);
+// A de hoje não conta, para a pauta não se esvaziar no meio da reunião.
+const ultimaReuniao = hojeIso => reunioes().find(x => x.data < hojeIso) || null;
+const temValor = v => v != null && v !== '';
+const marcaTarefa = t => `t:${t.id}@${t.feitoEm}`;
+const marcaMedida = (t, c) => `m:${t.id}.${c.id}=${A.medidas[`${t.id}.${c.id}`]?.v}`;
+const marcaTecnico = k => `k:${k.id}=${A.tecnicos[k.id]?.s}`;
+const medidos = t => t.campos.filter(c => temValor(A.medidas[`${t.id}.${c.id}`]?.v));
+// O que já estava feito. A reunião seguinte compara com isto, e não com relógios: lançamento com data passada ou feito sem
+// internet não se perde.
+function retrato() {
+  return [...todas().filter(t => t.s === 'feito').map(marcaTarefa), ...decisoes().map(x => `d:${x.id}`),
+    ...P.testes.flatMap(t => medidos(t).map(c => marcaMedida(t, c))), ...P.tecnicos.filter(k => A.tecnicos[k.id]?.s).map(marcaTecnico), ...vivos('gastos').map(g => `g:${g.id}`)];
+}
+// O que apareceu desde a reunião `ref`. Sem retrato, vale o dia; sem reunião, os últimos 7 dias.
+function desde(ref, hojeIso) {
+  const de = ref ? ref.data : maisDias(hojeIso, -7), visto = Array.isArray(ref?.visto) ? new Set(ref.visto) : null;
+  const novo = (marca, dia) => visto ? !visto.has(marca) : ehData(dia) && dia >= de;
+  const diaDe = (x, k) => { const d = new Date(x?.t?.[k] || x?.em || NaN); return Number.isNaN(d.getTime()) ? null : isoDe(d); };
+  return { de,
+    tarefas: todas().filter(t => t.s === 'feito' && novo(marcaTarefa(t), t.feitoEm)),
+    decisoes: decisoes().filter(x => ehData(x.data) && novo(`d:${x.id}`, x.data)),
+    testes: P.testes.filter(t => medidos(t).some(c => novo(marcaMedida(t, c), diaDe(A.medidas[`${t.id}.${c.id}`], 'v')))),
+    tecnicos: P.tecnicos.filter(k => ['ok', 'falhou'].includes(A.tecnicos[k.id]?.s) && novo(marcaTecnico(k), diaDe(A.tecnicos[k.id], 's'))),
+    gastos: vivos('gastos').filter(g => novo(`g:${g.id}`, g.data)) };
+}
+const textoReuniao = nota => `Reunião dos sócios.${nota ? ' ' + nota : ''}`;
+// Uma aba antiga escreve direto no texto, sem mexer na anotação: a caixa abre com o que ela escreveu, para o Salvar não apagar.
+function anotacaoDe(x) {
+  const nota = typeof x?.nota === 'string' ? x.nota : '';
+  return typeof x?.texto === 'string' && x.texto !== textoReuniao(nota) ? x.texto.replace(/^Reunião dos sócios\./, '').trim() : nota;
+}
+// O que a caixa da reunião grava; null se a data não serve. `limpar`: reuniões antigas que perdem o retrato, porque só as duas
+// últimas o guardam. O retrato é tirado uma vez, no dia da reunião: mudar a anotação depois não o refaz.
+function registroReuniao({ data, quem, nota }, hojeIso, existente) {   // existente: o registro que está sendo mudado
+  if (!ehData(data) || data > hojeIso) return null;
+  // Um registro que teve a data corrigida guarda o identificador do dia antigo: quem vale é o dia. A reunião que já existe
+  // nesse dia é a mesma; e o identificador ocupado por reunião de outro dia não se reaproveita.
+  const outroDia = i => { const x = A.diario[i]; return !!x && !x.apagado && ehData(x.data) && x.data !== data; };
+  let id = existente || reunioes().find(x => x.data === data)?.id || `reuniao-${data}`;
+  if (!existente) while (outroDia(id)) id += '-2';
+  const ja = A.diario[id], vale = !!ja && !ja.apagado, n = typeof nota === 'string' ? nota.trim() : '';
+  const reg = { reuniao: true, data, quem: [...new Set(lista(quem) || [])].filter(ehSocio), nota: n, texto: textoReuniao(n),
+    // Registro que nasce aqui diz que não está apagado: outro aparelho pode ter criado e apagado um no mesmo dia, sem este saber.
+    ...(!vale && { apagado: false, visto: data === hojeIso ? retrato() : null }) };
+  const limpar = [...reunioes().filter(x => x.id !== id), { id, data }].sort((a, b) => a.data < b.data ? 1 : -1).slice(2)
+    .map(x => x.id).filter(i => (i === id ? vale && ja : A.diario[i]).visto);
+  return { id, reg, limpar };
+}
+// Os dados das seis partes da pauta; a tela só desenha. As regras são as mesmas das outras telas, que contam a partir de hoje.
+function pauta(cal, hojeIso) {
+  const ref = ultimaReuniao(hojeIso), novo = desde(ref, hojeIso), ts = todas(), e = etapa(cal.atual), meses = e.tipo === 'meses';
+  const veredito = t => semMedida(t, cal) ? 'venceu' : julga(t).estado;
+  const decisao = x => ({ id: x.id, texto: x.texto, data: x.data, quem: lista(x.quem) || [] });
+
+  const feito = {
+    tarefas: novo.tarefas.map(t => ({ id: t.id, titulo: t.titulo, dono: t.dono, decide: !!t.decide, data: ehData(t.feitoEm) ? t.feitoEm : null })),
+    decisoes: novo.decisoes.map(decisao),
+    testes: novo.testes.map(t => ({ id: t.id, nome: t.nome, estado: veredito(t) })),
+    tecnicos: novo.tecnicos.map(k => ({ id: k.id, cod: k.cod, nome: k.nome, s: A.tecnicos[k.id].s })) };
+
+  const presas = ts.filter(t => !fechada(t) && (atrasada(t, cal) || t.s === 'parado')).sort((a, b) => ordem(a, cal) < ordem(b, cal) ? -1 : 1);
+  const grupo = (dono, meus) => ({ dono, tarefas: meus.map(t => { const data = prazo(t, cal).data, parada = t.s === 'parado';
+    return { id: t.id, titulo: t.titulo, data, dias: atrasada(t, cal) ? diasEntre(data, hojeIso) : 0, parada, nota: parada && t.nota ? String(t.nota) : '' }; }) });
+  // dono: null = sem responsável; 'todos' = decisão de etapa.
+  const atraso = { semData: !A.config.inicio?.v, grupos: [grupo(null, presas.filter(t => !t.decide && !t.dono)), ...P.pessoas.filter(p => p.socio).map(p => grupo(p.id, presas.filter(t => t.dono === p.id))),
+    grupo('todos', presas.filter(t => t.decide))].filter(g => g.tarefas.length) };
+
+  const d = e.decisao && tarefa(e.decisao), w = espera(cal), regras = avaliaRegras(), itens = condicoes(e.id, cal);
+  const regra = g => ({ id: g.id, nome: g.nome, condicao: g.condicao, efeito: g.efeito, ...regras[g.id] });
+  const condicao = { et: e.id, meses, itens: itens.map(x => ({ nome: x.nome, estado: x.estado, diz: dizCond(x) })), prazo: d && !fechada(d) ? prazo(d, cal).data : null,
+    espera: w ? { nome: P.espera.nome, curto: w.curto, texto: w.texto, estado: w.estado } : null, regras: meses ? P.regras.map(regra) : [] };
+
+  const decidir = {
+    decisao: !meses && d && !fechada(d) && cal[e.id].estado === 'atual' ? { id: d.id, titulo: d.titulo, data: prazo(d, cal).data, abertas: itens.filter(x => x.estado !== 'segue').length } : null,
+    testes: P.testes.filter(t => t.et === e.id).map(t => { const estado = veredito(t); return ['para', 'cinza', 'venceu'].includes(estado) && { id: t.id, nome: t.nome, estado, texto: estado === 'venceu' ? textoVenceu(cal[t.et].fim) : t.saida[estado] }; }).filter(Boolean),
+    tecnicos: P.tecnicos.filter(k => A.tecnicos[k.id]?.s === 'falhou').map(k => ({ id: k.id, cod: k.cod, nome: k.nome, texto: k.senao })),
+    regras: P.regras.filter(g => ['disparou', 'liberou'].includes(regras[g.id].estado)).map(regra),
+    riscos: P.riscos.filter(r => ['atencao', 'disparou'].includes(A.riscos[r.id]?.s)).map(r => ({ id: r.id, nome: r.nome, estado: A.riscos[r.id].s, regra: r.regra })),
+    semConferir: P.riscos.filter(semConferir).length, semDono: semDono(ts, e.id).length };
+
+  const pos = posicaoDinheiro(cal), gs = vivos('gastos'), gastos = novo.gastos.filter(g => g.tipo !== 'aporte');
+  const dinheiro = { rot: pos.rot, perda: pos.perda, teto: P.dinheiro.teto, falta: pos.falta, total: soma(gastos), n: gastos.length, semPagador: gs.filter(semPagador).length, semRecibo: gs.filter(semRecibo).length,
+    bolso: P.pessoas.filter(p => p.socio).map(p => ({ id: p.id, valor: doBolso(gs, p.id) })).filter(x => x.valor > 0) };
+
+  return { hoje: hojeIso, ref, de: novo.de, feito, atraso, condicao, decidir, dinheiro, hojeDecisoes: decisoes().filter(x => x.data === hojeIso).map(decisao),
+    // A reunião de hoje é a que tem a data de hoje. Sem data legível, vale o identificador do dia.
+    registro: reunioes().find(x => x.data === hojeIso) || vivos('diario').find(x => x.id === `reuniao-${hojeIso}` && ehReuniao(x) && !ehData(x.data)) || null };
+}
+
 /* ---------------------------------------------------------------- telas */
 const TELAS = [['agora', 'Agora'], ['etapas', 'Etapas'], ['testes', 'Testes'], ['dinheiro', 'Dinheiro'], ['operacao', 'Operação'], ['riscos', 'Riscos'], ['socios', 'Sócios'], ['diario', 'Diário']];
 const rotMes = s => { const [a, m] = s.split('-'); return `${MESES[m - 1]} ${a}`; };
 
 // Quem vigia: a escolha feita na tela Riscos ou, depois da tarefa de nomear, a sugestão que ficou.
 const vigiaDe = r => A.riscos[r.id]?.vigia || (tarefa(P.vigias)?.s === 'feito' ? r.sugere : '');
-const semConferir = r => { const v = A.riscos[r.id]?.visto; return !v || diasEntre(v, hoje()) > 30; };
+const semConferir = r => { const v = A.riscos[r.id]?.visto; return !ehData(v) || diasEntre(v, hoje()) > 30; };
 function lembraRiscos(rs) {
   const datas = rs.map(r => A.riscos[r.id]?.visto || '').sort();
   return h('li', { class: 'tarefa lembra' }, h('span', { class: 'quantos', 'aria-hidden': 'true' }, rs.length),
@@ -588,12 +735,20 @@ const avisoEspera = w => h('button', { class: `espera ${w.estado}`, type: 'butto
 const estreito = () => innerWidth <= 900;   // a mesma largura em que o estilo passa a uma coluna
 
 function telaAgora(cal) {
-  const e = etapa(cal.atual), c = cal[e.id], ts = todas(), so = !!eu && filtro.meu, meu = t => t.quem.includes(eu), w = espera(cal);
-  const lista = ts.filter(t => !fechada(t) && !t.decide && (t.et === e.id || atrasada(t, cal)) && (!so || meu(t)));
+  const e = etapa(cal.atual), c = cal[e.id], ts = todas(), so = !!eu && filtro.meu, w = espera(cal);
+  const daVez = ts.filter(t => !fechada(t) && !t.decide && (t.et === e.id || atrasada(t, cal)));
   // Nas minhas, a ordem é: atrasadas, paradas e o resto. Na de todos, só o prazo.
-  const vez = t => !so || atrasada(t, cal) ? 0 : t.s === 'parado' ? 1 : 2;
-  lista.sort((a, b) => vez(a) - vez(b) || (ordem(a, cal) < ordem(b, cal) ? -1 : 1));
-  const tarde = ts.filter(t => atrasada(t, cal)), minhas = eu ? tarde.filter(meu).length : 0, vigio = so ? P.riscos.filter(r => vigiaDe(r) === eu && semConferir(r)) : [];
+  const vez = t => !so || atrasada(t, cal) ? 0 : t.s === 'parado' ? 1 : 2, porVez = (a, b) => vez(a) - vez(b) || (ordem(a, cal) < ordem(b, cal) ? -1 : 1);
+  // Três grupos: as que eu puxo; as sem responsável em que participo (ou que não têm sócio); e as que outro puxa comigo junto.
+  const fila = daVez.filter(t => !so || t.dono === eu).sort(porVez);
+  const soltas = so ? daVez.filter(t => !t.dono && (t.quem.includes(eu) || !t.quem.some(ehSocio))).sort(porVez) : [];
+  const junto = so ? daVez.filter(t => t.dono && t.dono !== eu && t.quem.includes(eu)).sort(porVez) : [], juntoTarde = junto.filter(t => atrasada(t, cal)).length;
+  const faltam = semDono(ts, e.id).length, poucas = estreito() ? 3 : 5;
+  // Cada "ver mais" abre a lista aqui mesmo: em Etapas entrariam outras etapas, e o número do botão não bateria com o da lista.
+  // Ao recolher, a tela vai até o botão: as linhas que somem ficavam acima dele, e ele sairia da vista.
+  const verMais = (id, chave, fechado) => h('button', { class: 'texto', type: 'button', id, 'aria-expanded': String(abertos.has(chave)), onclick: () => { if (!abertos.delete(chave)) abertos.add(chave); else destino = `#${id}`; desenha(); } }, abertos.has(chave) ? 'Mostrar menos' : fechado);
+  const ateOnde = (l, chave, n) => abertos.has(chave) ? l : l.slice(0, n), linhas = l => h('ul', { class: 'tarefas' }, l.map(t => linhaTarefa(t, cal, true)));
+  const tarde = ts.filter(t => atrasada(t, cal)), minhas = eu ? tarde.filter(t => t.dono === eu).length : 0, vigio = so ? P.riscos.filter(r => vigiaDe(r) === eu && semConferir(r)) : [];
   const novo = novidades(), cabe = estreito() ? 5 : 9, caminho = !estreito() || abertos.has('caminho');
   const cond = condicoes(e.id, cal), ok = cond.filter(x => x.estado === 'segue').length;
   const sem = c.ini && Math.floor(diasEntre(c.ini, hoje()) / 7) + 1;
@@ -606,19 +761,25 @@ function telaAgora(cal) {
   else { titulo = `${e.nome}, semana ${sem} de ${e.dur}`; frase = sem > e.dur ? w?.estado === 'reenvia' ? `O prazo da etapa passou em ${dataCurta(c.fim)}; a decisão pode esperar a resposta até ${dataCurta(w.fim)}.` : `O prazo da decisão passou em ${dataCurta(c.fim)}.` : `Decisão até ${dataCurta(c.fim)}${cond.length ? `: ${plural(cond.length - ok, 'condição em aberto', 'condições em aberto')}` : ''}.`; }
   return [
     h('section', { class: 'faixa heroi' }, h('div', { class: 'miolo' },
-      h('div', { class: 'abertura' }, h('div', {}, h('h1', {}, titulo), h('p', {}, frase), w && avisoEspera(w)),
+      h('div', { class: 'abertura' }, h('div', {}, h('h1', {}, titulo), h('p', {}, frase), w && avisoEspera(w), botaoPauta('t-pauta', 'texto')),
         !A.config.inicio?.v ? h('button', { class: 'cheio', type: 'button', onclick: abreInicio }, 'Definir a data de início')
           : tarde.length ? h('button', { class: 'alerta', type: 'button', onclick: () => { filtro.sit = 'atrasadas'; filtro.texto = filtro.quem = ''; vai('etapas'); } }, `${plural(tarde.length, 'tarefa atrasada', 'tarefas atrasadas')}${!minhas ? '' : minhas === tarde.length ? ' com você' : `, ${minhas} com você`}`) : null, imagem('mascote')),
       trilho(cal, caminho), (caminho || cal.lancado) && [cabeca('h2', 'Depois do lançamento', 's-meses'), trilhoMeses(cal)],
       estreito() && h('button', { class: 'texto', type: 'button', id: 't-caminho', 'aria-expanded': String(caminho), onclick: () => { if (!abertos.delete('caminho')) abertos.add('caminho'); desenha(); } }, caminho ? 'Mostrar só a etapa atual' : 'Ver todas as etapas'))),
     h('div', { class: 'miolo colunas' },
       h('section', { class: 'larga' },
-        h('div', { class: 'titulo' }, so ? cabeca('h2', 'Com você', 's-comvoce') : cabeca('h2', 'Próximas tarefas', 's-proximas'),
+        h('div', { class: 'titulo' }, so ? cabeca('h2', 'Com você', 's-comvoce', { id: 'h-lista', tabindex: '-1' }) : cabeca('h2', 'Próximas tarefas', 's-proximas', { id: 'h-lista', tabindex: '-1' }),
           h('div', { class: 'troca', role: 'group', 'aria-label': 'Tarefas de quem' }, [[true, 'Minhas'], [false, 'De todos']].map(([v, r]) =>
-            h('button', { type: 'button', id: `t-meu-${v}`, 'aria-pressed': String(so === v), onclick: () => { filtro.meu = v; if (v && !eu) abreQuem(); else desenha(); } }, r)))),
-        vigio.length || lista.length ? h('ul', { class: 'tarefas' }, vigio.length > 0 && lembraRiscos(vigio), lista.slice(0, cabe).map(t => linhaTarefa(t, cal, true)))
-          : h('p', { class: 'vazio' }, so ? 'Nada aberto com você nesta etapa.' : 'Nenhuma tarefa aberta nesta etapa. Falta registrar a decisão.'),
-        lista.length > cabe && h('button', { class: 'texto', type: 'button', onclick: () => { filtro.sit = 'abertas'; filtro.texto = ''; filtro.quem = so ? eu : ''; abertos.add(e.id); vai('etapas', `#et-${e.id}`); } }, `Ver as ${lista.length} tarefas abertas${so ? ' com você' : ''}`)),
+            h('button', { type: 'button', id: `t-meu-${v}`, 'aria-pressed': String(so === v), onclick: () => { if (so !== v) for (const k of ['fila', 'soltas', 'junto']) abertos.delete(`mais-${k}`); filtro.meu = v; if (v && !eu) abreQuem(); else desenha(); } }, r)))),
+        faltam > 0 && h('div', { class: 'falta-dono' }, h('p', {}, `Falta definir o responsável de ${plural(faltam, 'tarefa', 'tarefas')} desta etapa.`),
+          h('button', { type: 'button', id: 't-resp-agora', onclick: () => abreResponsaveis(e.id, 't-resp-agora', '#h-lista') }, 'Escolher responsáveis')),
+        vigio.length || fila.length ? h('ul', { class: 'tarefas' }, vigio.length > 0 && lembraRiscos(vigio), ateOnde(fila, 'mais-fila', cabe).map(t => linhaTarefa(t, cal, true)))
+          : !soltas.length && h('p', { class: 'vazio' }, so ? 'Nada aberto com você nesta etapa.' : 'Nenhuma tarefa aberta nesta etapa. Falta registrar a decisão.'),
+        fila.length > cabe && verMais('t-ver', 'mais-fila', so ? `Ver as ${fila.length} tarefas com você` : `Ver as ${fila.length} tarefas abertas`),
+        soltas.length > 0 && [cabeca('h3', 'Sem responsável, e você participa', 's-semdono'), linhas(ateOnde(soltas, 'mais-soltas', poucas)),
+          soltas.length > poucas && verMais('t-ver-sem', 'mais-soltas', `Ver as ${soltas.length} sem responsável`)],
+        junto.length > 0 && [abertos.has('mais-junto') && [cabeca('h3', 'Outra pessoa puxa, e você participa', 's-junto'), linhas(junto)],
+          verMais('t-ver-junto', 'mais-junto', `Você também participa de mais ${plural(junto.length, 'tarefa', 'tarefas')}${juntoTarde ? ` (${plural(juntoTarde, 'atrasada', 'atrasadas')})` : ''}`)]),
       h('div', { class: 'lado' },
         novo.lista.length > 0 && h('section', {}, cabeca('h2', `Mudou desde a sua última visita, ${diaDa(novo.quando)}`, 's-novas'), listaMudancas(novo.lista.slice(0, 8)),
           novo.lista.length > 8 && h('button', { class: 'texto', type: 'button', onclick: () => vai('diario') }, `São ${novo.lista.length} mudanças: ver no Diário`)),
@@ -632,8 +793,10 @@ function telaAgora(cal) {
 }
 
 function telaEtapas(cal) {
+  // O filtro de pessoa: um id = quem é responsável; "p:id" = quem participa sem ser responsável; "sem" = ainda sem ninguém.
+  const q = filtro.quem, daPessoa = t => !q || (q === 'sem' ? !t.decide && !t.dono : q.startsWith('p:') ? t.envolvidos.includes(q.slice(2)) && t.dono !== q.slice(2) : t.dono === q);
   const passa = t => (!filtro.texto || `${t.titulo} ${t.como || ''} ${t.nota || ''}`.toLowerCase().includes(filtro.texto.toLowerCase()))
-    && (!filtro.quem || t.quem.includes(filtro.quem))
+    && daPessoa(t)
     && ({ todas: true, abertas: !fechada(t), atrasadas: atrasada(t, cal), travas: !!t.trava || !!t.decide, feitas: fechada(t) })[filtro.sit];
   const ts = todas(), usado = filtro.texto || filtro.quem || filtro.sit !== 'abertas';
   const etapas = P.etapas.map(e => {
@@ -643,7 +806,7 @@ function telaEtapas(cal) {
     const aberta = usado || abertos.has(e.id) || (c.estado === 'atual' && !abertos.has('-' + e.id));
     return h('details', { class: `etapa ${c.estado}`, id: `et-${e.id}`, open: aberta, ontoggle: ev => {
       if (usado) return; if (ev.target.open) { abertos.add(e.id); abertos.delete('-' + e.id); } else { abertos.delete(e.id); abertos.add('-' + e.id); } } },
-      h('summary', {}, h('h2', {}, e.nome), selo(c.estado, { atual: 'Agora', passou: 'Passou', parou: 'Parou', futura: 'Depois' }[c.estado]),
+      h('summary', {}, h('h2', { id: `h-et-${e.id}`, tabindex: '-1' }, e.nome), selo(c.estado, { atual: 'Agora', passou: 'Passou', parou: 'Parou', futura: 'Depois' }[c.estado]),
         h('span', {}, e.tipo === 'semanas' && e.dur ? `${e.dur} semanas` : ''), h('span', {}, c.ini ? `${dataCurta(c.ini)} a ${dataCurta(c.fim)}` : ''),
         h('span', { class: 'conta' }, `${feitos} de ${valem.length}`, barra(feitos, valem.length))),
       h('div', { class: 'sobre' }, h('p', {}, e.objetivo), e.aviso && h('p', { class: 'aviso' }, e.aviso),
@@ -651,12 +814,14 @@ function telaEtapas(cal) {
         e.caixa ? h('div', {}, h('h3', {}, 'Caixa'), h('p', {}, `${reais(e.caixa)} previstos, ${reais(gastoDe(e.id))} gastos`)) : null),
       grupos.map(g => h('section', { class: 'grupo' }, h('h3', {}, g), h('ul', { class: 'tarefas' }, vis.filter(t => (t.grupo || 'Outras') === g).map(t => linhaTarefa(t, cal))))),
       !vis.length && h('p', { class: 'vazio' }, 'Tudo concluído nesta etapa.'),
-      h('button', { class: 'texto', type: 'button', onclick: () => abreNova(e.id) }, 'Acrescentar uma tarefa'));
+      h('div', { class: 'botoes' }, h('button', { class: 'texto', type: 'button', onclick: () => abreNova(e.id) }, 'Acrescentar uma tarefa'),
+        semDono(ts, e.id).length > 0 && h('button', { class: 'texto', type: 'button', id: `t-resp-${e.id}`, onclick: () => abreResponsaveis(e.id, `t-resp-${e.id}`, `#h-et-${e.id}`) }, `Escolher responsáveis (${semDono(ts, e.id).length})`)));
   });
-  return h('div', { class: 'miolo' }, cabeca('h1', 'Etapas e tarefas', 's-etapas'),
+  return h('div', { class: 'miolo' }, cabeca('h1', 'Etapas e tarefas', 's-etapas', { id: 'h-etapas', tabindex: '-1' }),
     h('div', { class: 'filtros' },
       campo('Procurar tarefa', h('input', { id: 'f-texto', type: 'search', valor: filtro.texto, oninput: ev => { filtro.texto = ev.target.value; desenha(); } })),
-      campo('Responsável', h('select', { id: 'f-quem', onchange: ev => { filtro.quem = ev.target.value; desenha(); } }, opcoes([['', 'Todos'], ...gente().map(p => [p.id, p.lista])], filtro.quem))),
+      campo('Pessoa', h('select', { id: 'f-quem', onchange: ev => { filtro.quem = ev.target.value; desenha(); } }, opcoes([['', 'Todos'], ...gente().filter(p => p.socio).map(p => [p.id, `Responsável: ${p.lista}`]),
+        ...gente().map(p => [`p:${p.id}`, `Participa: ${p.lista}`]), ['sem', 'Sem responsável']], filtro.quem))),
       campo('Situação', h('select', { id: 'f-sit', onchange: ev => { filtro.sit = ev.target.value; desenha(); } }, opcoes([['abertas', 'Abertas'], ['atrasadas', 'Atrasadas'], ['travas', 'Condições e decisões'], ['feitas', 'Concluídas'], ['todas', 'Todas']], filtro.sit)))),
     etapas.some(Boolean) ? etapas : h('p', { class: 'vazio' }, 'Nenhuma tarefa com esse filtro.'));
 }
@@ -685,7 +850,7 @@ function telaTestes(cal) {
       h('div', { class: 'medir' },
         h('div', { class: 'campos' }, t.campos.map(c => campo(c.rot, entrada(`${t.id}-${c.id}`, c, v[c.id], x => grava('medidas', `${t.id}.${c.id}`, { v: x })), c.ajuda))),
         h('div', { class: 'veredito' }, h('ul', {}, j.linhas.map(l => h('li', { class: l.estado }, h('strong', {}, l.nome), h('span', {}, l.msg || l.meta), h('em', {}, VER[l.estado])))),
-          venceu && h('p', { class: 'sai para' }, `O prazo da etapa passou em ${dataCurta(cal[t.et].fim)}: sem medida, conta como reprovado.`),
+          venceu && h('p', { class: 'sai para' }, textoVenceu(cal[t.et].fim)),
           j.estado !== 'falta' && h('p', { class: `sai ${j.estado}` }, t.saida[j.estado]))));
   };
   return h('div', { class: 'miolo' }, cabeca('h1', 'Testes e critérios de parada', 's-testes'),
@@ -700,8 +865,8 @@ function telaTestes(cal) {
 
 function telaDinheiro(cal) {
   const g = vivos('gastos').sort((a, b) => a.data < b.data ? 1 : -1), soc = gente().filter(p => p.socio), ap = id => soma(g.filter(x => x.tipo === 'aporte' && x.quem === id));
-  const bolso = id => soma(g.filter(x => x.tipo !== 'aporte' && x.quem === id)), acertar = soc.filter(p => bolso(p.id) > 0);
-  const quemPagou = x => x.tipo === 'aporte' ? '' : x.quem === EMPRESA ? 'pago pela empresa' : x.quem ? `pago por ${pessoa(x.quem)?.curto}` : x.valor > 0 ? 'falta dizer quem pagou' : '';
+  const bolso = id => doBolso(g, id), acertar = soc.filter(p => bolso(p.id) > 0);
+  const quemPagou = x => x.tipo === 'aporte' ? '' : x.quem === EMPRESA ? 'pago pela empresa' : x.quem ? `pago por ${pessoa(x.quem)?.curto}` : semPagador(x) ? 'falta dizer quem pagou' : '';
   let ac = 0, acr = 0;
   const totAp = soc.reduce((s, p) => s + ap(p.id), 0);
   return h('div', { class: 'miolo' }, h('div', { class: 'titulo' }, h('h1', {}, 'Dinheiro'), h('button', { class: 'cheio', type: 'button', onclick: () => abreGasto() }, 'Lançar gasto ou aporte')),
@@ -718,7 +883,7 @@ function telaDinheiro(cal) {
       acertar.length > 0 && h('div', { class: 'acerto' }, cabeca('h3', 'Pago do próprio bolso, a acertar', 's-acerto'), h('ul', {}, acertar.map(p => h('li', {}, h('span', {}, p.nome), h('b', {}, reais(bolso(p.id)))))))),
     h('section', { class: 'bloco' }, cabeca('h2', 'Lançamentos', 's-lancamentos'), g.length
       ? h('ul', { class: 'lanc' }, g.map(x => h('li', {}, h('span', {}, dataCurta(x.data)), h('span', {}, x.tipo === 'aporte' ? `Aporte de ${pessoa(x.quem)?.nome}` : `${P.custos.find(c => c.id === x.item)?.nome || 'Fora do previsto'}, ${etapa(x.et)?.nome}`, h('small', {}, [x.desc, quemPagou(x)].filter(Boolean).join(' · ')),
-          h('small', {}, /^https:\/\//.test(x.recibo || '') ? h('a', { href: x.recibo, target: '_blank', rel: 'noopener noreferrer' }, 'recibo') : x.tipo !== 'aporte' && x.valor > 0 && h('span', { class: 'falta' }, 'sem recibo'))), h('b', {}, reais(x.valor)), h('button', { class: 'texto', type: 'button', onclick: () => abreGasto(x) }, 'Mudar'))))
+          h('small', {}, /^https:\/\//.test(x.recibo || '') ? h('a', { href: x.recibo, target: '_blank', rel: 'noopener noreferrer' }, 'recibo') : semRecibo(x) && h('span', { class: 'falta' }, 'sem recibo'))), h('b', {}, reais(x.valor)), h('button', { class: 'texto', type: 'button', onclick: () => abreGasto(x) }, 'Mudar'))))
       : h('p', { class: 'vazio' }, 'Nenhum lançamento. Comece pelo primeiro gasto da etapa atual.')));
 }
 
@@ -789,9 +954,13 @@ function telaSocios(cal) {
   const horas = Object.keys(A.horas).sort().reverse(), D = P.quotas;
   return h('div', { class: 'miolo' }, h('div', { class: 'titulo' }, cabeca('h1', 'Sócios', 's-socios'),
       h('div', { class: 'botoes' }, h('button', { type: 'button', onclick: abreNomes }, P.pessoas.some(p => nomeDado(p.id)) ? 'Mudar nomes' : 'Dar nomes'), h('button', { class: 'cheio', type: 'button', onclick: () => abreHoras(hoje().slice(0, 7)) }, 'Lançar horas do mês'))),
-    h('div', { class: 'socios' }, soc.map(p => { const f = chaves.reduce((s, k) => s + (A.horas[k]?.[p.id] || 0), 0), ab = ts.filter(t => !fechada(t) && t.quem.includes(p.id) && cal[t.et].estado === 'atual').length;
+    h('div', { class: 'socios' }, soc.map(p => { const f = chaves.reduce((s, k) => s + (A.horas[k]?.[p.id] || 0), 0), ab = ts.filter(t => !fechada(t) && t.et === cal.atual), puxa = ab.filter(t => t.dono === p.id).length, mais = ab.filter(t => t.dono !== p.id && t.envolvidos.includes(p.id)).length;
+      // O toque abre a etapa contada, com o filtro da pessoa. Sem nada a contar, a linha é só texto: não há o que abrir.
+      const ver = quem => { filtro.quem = quem; filtro.sit = 'abertas'; filtro.texto = ''; abertos.add(cal.atual); abertos.delete(`-${cal.atual}`); vai('etapas', `#h-et-${cal.atual}`); };
+      const linha = (n, classe, id, quem, texto) => n ? h('button', { class: classe, type: 'button', id, onclick: () => ver(quem) }, texto) : h('p', { class: classe, id }, texto);
       return h('section', {}, h('h2', {}, p.nome), h('p', {}, p.nome !== p.rotulo && h('strong', {}, p.rotulo), p.papel), h('p', { class: 'grande' }, `${num(f)} h`, h('small', {}, `no trimestre; o mínimo é ${num(meta)} h`)), barra(f, meta, f >= meta ? 'cheia' : ''),
-        h('button', { class: 'texto', type: 'button', onclick: () => { filtro.quem = p.id; filtro.sit = 'abertas'; filtro.texto = ''; vai('etapas'); } }, `${plural(ab, 'tarefa aberta', 'tarefas abertas')} nesta etapa`)); })),
+        linha(puxa, 'texto', `socio-resp-${p.id}`, p.id, `Responsável por ${plural(puxa, 'tarefa', 'tarefas')} nesta etapa`),
+        linha(mais, 'texto menor', `socio-part-${p.id}`, `p:${p.id}`, `Participa de mais ${mais} nesta etapa`)); })),
     h('section', { class: 'bloco' }, cabeca('h2', 'Quotas já firmadas', 's-quotas'), h('p', { class: 'grande' }, `${num(q, q % 1 ? 2 : 0)}%`, h('small', {}, `das quotas de cada sócio${m == null ? '; conta a partir da data de início' : `, no mês ${m} do calendário`}`)),
       h('div', { class: 'escala firma' }, h('i', { est: { width: `${q}%` } }), [D.inicial, D.limite].map(x => h('b', { est: { left: `${x}%` } }))),
       h('ul', { class: 'marcosq' }, [[D.carencia, `${D.inicial}% de uma vez`], [D.carencia + (D.limite - D.inicial) / D.mensal, `${D.limite}%, a ${num(D.mensal, 2)}% por mês`], [D.final, D.finalTexto]].map(([a, b]) => h('li', { class: m >= a ? 'foi' : '' }, h('b', {}, `Mês ${a}`), ` ${b}`, ini && h('small', {}, dataCurta(maisMeses(ini, a)))))), h('p', {}, D.nota)),
@@ -799,10 +968,74 @@ function telaSocios(cal) {
       h('tbody', {}, horas.map(k => h('tr', {}, h('th', { scope: 'row' }, rotMes(k)), soc.map(p => h('td', {}, A.horas[k][p.id] != null ? num(A.horas[k][p.id]) : '')), h('td', {}, h('button', { class: 'texto', type: 'button', onclick: () => abreHoras(k) }, 'Mudar'))))))) : h('p', { class: 'vazio' }, 'Nenhuma hora lançada.')));
 }
 
+// A pauta não é uma nona aba: abre por botão, tem só texto na lista (para o papel) e os botões ficam fora dela.
+const botaoPauta = (id, classe) => h('button', { class: classe, type: 'button', id, onclick: () => vai('pauta', '#h-pauta') }, 'Pauta da reunião');
+// Voltar devolve o foco ao botão que abriu a pauta.
+function voltaDaPauta() {
+  const para = veio || 'diario';
+  vai(para, para === 'agora' ? '#t-pauta' : para === 'diario' ? '#t-pauta-diario' : null);
+}
+const RESPOSTA = { ok: 'Respondido', falhou: 'Deu errado', andando: 'Em teste' };
+function telaPauta(cal) {
+  const x = pauta(cal, hoje()), f = x.feito, c = x.condicao, d = x.decidir, $$ = x.dinheiro;
+  const desdeQuando = x.ref ? 'desde a última reunião' : 'nos últimos 7 dias';
+  const parte = (titulo, id, ...corpo) => h('section', { class: 'bloco' }, cabeca('h2', titulo, `s-pauta-${id}`, { id: `h-pauta-${id}`, tabindex: '-1' }), ...corpo);
+  const item = (texto, ...mais) => h('li', {}, h('span', {}, texto), mais.filter(Boolean).map(m => h('small', {}, m)));
+  const sub = (titulo, itens) => itens.length > 0 && [h('h3', {}, titulo), h('ul', {}, itens)];
+  const vazio = texto => h('p', { class: 'vazio' }, texto);
+  const veredito = e => e === 'venceu' ? NOMECOND.venceu : VER[e];
+  const decisao = y => item(y.texto, y.quem.length > 0 && `Quem decidiu: ${nomes(y.quem)}`, y.data !== x.hoje && dataCurta(y.data));
+  const nada = !f.tarefas.length && !f.decisoes.length && !f.testes.length && !f.tecnicos.length;
+  const resolver = d.decisao || d.testes.length || d.tecnicos.length || d.regras.length || d.riscos.length || d.semConferir || d.semDono;
+  const data = new Date().toLocaleDateString('pt-BR', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
+  return h('div', { class: 'miolo pauta' },
+    h('header', {}, cabeca('h1', 'Pauta da reunião', 's-pauta', { id: 'h-pauta', tabindex: '-1' }),
+      h('p', {}, data[0].toUpperCase() + data.slice(1)),
+      h('p', {}, x.ref ? `Desde a reunião de ${dataCurta(x.ref.data)}.` : x.registro ? 'A reunião de hoje está registrada; a próxima pauta começa dela. Esta mostra os últimos 7 dias.'
+        : 'Nenhuma reunião registrada. A pauta mostra os últimos 7 dias.'),
+      h('p', { class: 'so-tela cuidado' }, 'A folha tem dados do plano: guarde com cuidado e não mande por mensagem.'),
+      h('div', { class: 'botoes so-tela' }, h('button', { class: 'cheio', type: 'button', id: 't-imprimir', onclick: () => window.print() }, 'Imprimir'),
+        h('button', { type: 'button', id: 't-voltar', onclick: voltaDaPauta }, 'Voltar'))),
+    parte(x.ref ? 'Concluído desde a última reunião' : 'Concluído nos últimos 7 dias', 'feito', nada ? vazio(`Nada concluído ${desdeQuando}.`) : [
+      sub('Tarefas', f.tarefas.map(t => item(t.titulo, t.decide ? 'Todos os sócios' : t.dono ? `Responsável: ${nomes([t.dono])}` : 'Sem responsável', t.data && `Feito em ${dataCurta(t.data)}`))),
+      sub('Decisões anotadas', f.decisoes.map(decisao)),
+      sub('Testes medidos', f.testes.map(t => item(`${t.nome}: ${veredito(t.estado)}`))),
+      sub('Testes técnicos', f.tecnicos.map(k => item(`${k.cod} ${k.nome}: ${RESPOSTA[k.s] || k.s}`)))]),
+    parte('Atrasado e parado', 'atraso',
+      x.atraso.grupos.length ? x.atraso.grupos.map(g => sub(g.dono === null ? 'Sem responsável' : g.dono === 'todos' ? 'Todos os sócios' : nomes([g.dono]), g.tarefas.map(t =>
+        item(t.titulo, [t.parada && 'Parada', t.data && `prazo ${dataCurta(t.data)}`, t.dias > 0 && plural(t.dias, 'dia de atraso', 'dias de atraso')].filter(Boolean).join(' · '), t.nota))))
+        : vazio(x.atraso.semData ? 'Sem data de início, as tarefas ainda não têm prazo.' : 'Nenhuma tarefa atrasada ou parada.')),
+    parte(c.meses ? 'Regras da operação' : 'Condições da etapa', 'cond',
+      c.meses ? h('ul', {}, c.regras.map(g => item(`${g.nome}: ${ESTREGRA[g.estado]}`, g.texto)))
+        : c.itens.length ? h('ul', {}, c.itens.map(i => item(`${i.nome}: ${i.diz}`))) : vazio('Esta etapa não tem condições marcadas.'),
+      c.prazo && h('p', {}, `Decisão da etapa até ${dataCurta(c.prazo)}.`),
+      c.espera && h('p', {}, `${c.espera.nome}: ${c.espera.curto.toLowerCase()}. ${c.espera.texto}`)),
+    parte('Para decidir ou cumprir', 'decidir', !resolver ? vazio('Nada a decidir ou cumprir agora.') : h('ul', {},
+      d.decisao && item(d.decisao.titulo, [d.decisao.data && `Até ${dataCurta(d.decisao.data)}`, d.decisao.abertas ? plural(d.decisao.abertas, 'condição em aberto', 'condições em aberto') : 'nenhuma condição em aberto'].filter(Boolean).join(' · ')),
+      d.testes.map(t => item(`${t.nome}: ${veredito(t.estado)}`, t.texto)),
+      d.tecnicos.map(k => item(`${k.cod} ${k.nome}: Deu errado`, `Se der errado: ${k.texto}.`)),
+      d.regras.map(g => item(`${g.nome}: ${ESTREGRA[g.estado]}`, g.efeito)),
+      d.riscos.map(r => item(`Risco: ${r.nome} (${r.estado === 'atencao' ? 'atenção' : 'disparou'})`, r.regra)),
+      d.semConferir > 0 && item(`${plural(d.semConferir, 'risco está', 'riscos estão')} sem conferência nos últimos 30 dias.`),
+      d.semDono > 0 && item(`Falta definir o responsável de ${plural(d.semDono, 'tarefa', 'tarefas')} desta etapa.`)),
+      d.semDono > 0 && h('button', { class: 'so-tela', type: 'button', id: 't-resp-pauta', onclick: () => abreResponsaveis(c.et, 't-resp-pauta', '#h-pauta-decidir') }, 'Escolher responsáveis')),
+    parte('Dinheiro', 'dinheiro',
+      h('p', {}, `${$$.rot}: ${reais($$.perda)}, de um teto de ${reais($$.teto)}.`),
+      $$.falta.length > 0 && h('p', {}, `Sem lançamento, contado pelo previsto: ${$$.falta.map(y => `${y.nome} (${plural(y.falta, 'item', 'itens')})`).join(', ')}.`),
+      h('p', {}, $$.n ? `${plural($$.n, 'gasto lançado', 'gastos lançados')} ${desdeQuando}, ${reais($$.total)} no total.` : `Nenhum gasto lançado ${desdeQuando}.`),
+      $$.semPagador > 0 && h('p', {}, `${plural($$.semPagador, 'lançamento', 'lançamentos')} sem dizer quem pagou.`),
+      $$.semRecibo > 0 && h('p', {}, `${plural($$.semRecibo, 'lançamento', 'lançamentos')} sem recibo.`),
+      sub('Pago do próprio bolso, a acertar', $$.bolso.map(b => item(`${nomes([b.id])}: ${reais(b.valor)}`)))),
+    parte('Decisões desta reunião', 'hoje', x.hojeDecisoes.length ? h('ul', {}, x.hojeDecisoes.map(decisao)) : vazio('Nenhuma decisão anotada hoje.'),
+      h('div', { class: 'botoes so-tela' }, h('button', { type: 'button', id: 't-decisao-pauta', onclick: () => abreDecisao() }, 'Anotar uma decisão'),
+        h('button', { class: 'cheio', type: 'button', id: 't-reuniao', onclick: () => abreReuniao(x.registro) }, x.registro ? 'Mudar o registro da reunião' : 'Registrar a reunião'))));
+}
+
 function telaDiario() {
-  const d = vivos('diario').sort((a, b) => a.data < b.data ? 1 : -1);
-  return h('div', { class: 'miolo' }, h('div', { class: 'titulo' }, h('h1', {}, 'Diário'), h('button', { class: 'cheio', type: 'button', onclick: () => abreDecisao() }, 'Anotar uma decisão')),
-    h('section', { class: 'bloco' }, cabeca('h2', 'Decisões', 's-decisoes'), d.length ? h('ul', { class: 'decisoes' }, d.map(x => h('li', {}, h('small', {}, dataCurta(x.data)), h('div', {}, h('p', {}, x.texto), x.quem?.length ? h('small', {}, nomes(x.quem)) : null), h('button', { class: 'texto', type: 'button', onclick: () => abreDecisao(x) }, 'Mudar')))) : h('p', { class: 'vazio' }, 'Nenhuma decisão anotada. As decisões de etapa entram aqui sozinhas.')),
+  // Decisão com data estragada continua na lista, no fim, para dar para corrigir ou apagar.
+  const quando = x => ehData(x.data) ? x.data : '', d = vivos('diario').sort((a, b) => quando(a) < quando(b) ? 1 : -1);
+  return h('div', { class: 'miolo' }, h('div', { class: 'titulo' }, h('h1', {}, 'Diário'), h('div', { class: 'botoes' }, botaoPauta('t-pauta-diario'), h('button', { class: 'cheio', type: 'button', onclick: () => abreDecisao() }, 'Anotar uma decisão'))),
+    h('section', { class: 'bloco' }, cabeca('h2', 'Decisões', 's-decisoes'), d.length ? h('ul', { class: 'decisoes' }, d.map(x => h('li', {}, h('small', {}, ehData(x.data) ? dataCurta(x.data) : 'sem data'), h('div', {}, ehReuniao(x) && selo('reuniao', 'Reunião'), h('p', {}, x.texto), ehReuniao(x) ? h('small', {}, lista(x.quem) ? `presentes: ${nomes(x.quem)}` : 'presença não anotada') : lista(x.quem) && h('small', {}, nomes(x.quem))), h('button', { class: 'texto', type: 'button', id: `muda-${x.id}`, onclick: () => ehReuniao(x) ? abreReuniao(x) : abreDecisao(x) }, 'Mudar')))) : h('p', { class: 'vazio' }, 'Nenhuma decisão anotada. As decisões de etapa entram aqui sozinhas.')),
     h('section', { class: 'bloco' }, cabeca('h2', 'Mudanças recentes', 's-mudancas'), listaMudancas(mudancas(30))),
     h('section', { class: 'bloco ajustes' }, cabeca('h2', 'Ajustes', 's-ajustes'),
       h('p', {}, h('button', { type: 'button', onclick: abreInicio }, 'Data de início'), h('button', { type: 'button', onclick: abreQuem }, 'Quem está usando'),
@@ -810,7 +1043,8 @@ function telaDiario() {
         h('label', { class: 'botao' }, 'Importar um andamento', h('input', { id: 'importa', type: 'file', accept: '.json,application/json', onchange: importa })),
         LOCAL ? h('button', { type: 'button', onclick: apagaTudo }, 'Apagar tudo') : h('button', { type: 'button', onclick: sai }, 'Sair')),
       h('p', { class: 'vazio' }, LOCAL ? 'Versão local: o andamento fica só neste navegador. Exporte de vez em quando e importe em outro aparelho; o painel junta os dois e fica com a mudança mais recente de cada campo.'
-        : 'O andamento fica no repositório privado. Cada salvamento vira um registro com data e autor.')));
+        : 'O andamento fica no repositório privado. Cada salvamento vira um registro com data e autor.'),
+      !LOCAL && h('p', {}, h('a', { id: 't-guia', href: `https://github.com/${conexao.repo}#readme`, target: '_blank', rel: 'noopener noreferrer' }, 'Guia dos sócios (abre o GitHub em outra aba)'))));
 }
 
 /* ---------------------------------------------------------------- caixas de diálogo */
@@ -824,11 +1058,54 @@ function abre(titulo, corpo, salvar, extra, rotulo = 'Salvar', classe = 'cheio')
   if (!d.open) { d.showModal(); $('input, select, textarea', d)?.focus(); }   // no primeiro campo, e não no "?" que vem antes dele
 }
 const botaoApagar = (col, id, dito) => h('button', { class: 'texto perigo', type: 'button', onclick: () => { $('#caixa').close(); comVolta(col, id, { apagado: true }, dito); } }, 'Apagar');
-const marcas = (nome, lista, atual, chave, rot = 'Responsáveis') => h('fieldset', { 'aria-labelledby': `l-${nome}` }, h('legend', {}, rotulo(h('span', { id: `l-${nome}` }, rot), nome, rot, chave)), lista.map(p => h('label', {}, h('input', { type: 'checkbox', name: nome, value: p.id, checked: atual.includes(p.id) }), p.lista)));
+const marcas = (nome, lista, atual, chave, rot) => h('fieldset', { 'aria-labelledby': `l-${nome}` }, h('legend', {}, rotulo(h('span', { id: `l-${nome}` }, rot), nome, rot, chave)), lista.map(p => h('label', {}, h('input', { type: 'checkbox', name: nome, value: p.id, checked: atual.includes(p.id) }), p.lista)));
 
+// Responsável: um sócio. A linha de quem está escolhido some de "Quem mais participa", sem perder a marca, e volta ao trocar.
+function escondeLider() {
+  const d = $('#caixa'), lider = $('[name=puxa]', d)?.value;
+  for (const c of d.querySelectorAll('input[name=quem]')) c.parentElement.hidden = c.value === lider;
+}
+const campoLider = (id, valor, semEscolha, nota) => campo('Responsável', h('select', { name: 'puxa', id, onchange: escondeLider },
+  opcoes([...(semEscolha ? [['', 'Falta escolher']] : []), ...gente().filter(p => p.socio).map(p => [p.id, p.lista])], valor)), nota);
+// Uma etapa de uma vez: as abertas sem responsável, com a sugestão do plano já posta. Só aqui ela vira escolha, ao confirmar.
+function abreResponsaveis(et, botao, volta) {
+  atualiza();   // uma escolha feita em outro aparelho chega com a caixa aberta, e a confirmação a pula e conta
+  const cal = calendario(), linhas = semDono(todas(), et).sort((a, b) => ordem(a, cal) < ordem(b, cal) ? -1 : 1), socios = gente().filter(p => p.socio);
+  const abertura = Object.fromEntries(linhas.map(t => [t.id, t.puxa])), leg = 'Responsável de cada tarefa';
+  const conta = () => { const n = [...$('#caixa').querySelectorAll('select')].filter(x => x.value).length, b = $('#caixa [type=submit]');
+    b.textContent = n ? `Confirmar ${plural(n, 'responsável', 'responsáveis')}` : 'Nada a confirmar'; b.disabled = !n; };
+  // O botão que abriu a caixa pode ter sumido com a última linha: o teclado vai então para o título da seção.
+  const foca = () => (document.getElementById(botao) || $(volta) || $('main h1'))?.focus();
+  abre(`Responsáveis: ${etapa(et).nome}`, [h('p', {}, 'O responsável puxa a tarefa e responde por ela; não decide sozinho.'), h('p', {}, 'Ao confirmar, as sugestões do painel viram escolha de vocês.'),
+    h('fieldset', { class: 'resps', 'aria-labelledby': 'l-resp', onchange: conta, onfocusin: ev => { if (ev.target.matches('select')) ev.target.scrollIntoView({ block: 'nearest' }); } },
+      h('legend', {}, rotulo(h('span', { id: 'l-resp' }, leg), 'resp', leg)),
+      linhas.map(t => h('div', { class: 'linha-resp' }, h('label', { for: `resp-${t.id}` }, t.titulo), h('small', { id: `resp-${t.id}-quem` }, nomes(t.quem)),
+        h('select', { id: `resp-${t.id}`, name: t.id, 'aria-describedby': `resp-${t.id}-quem` }, opcoes([['', 'Falta escolher'], ...socios.map(p => [p.id, p.lista])], t.sugere)))))],
+  f => {
+    if (LOCAL) A = junta(A, leLocal());   // outra aba pode ter mexido com a caixa aberta
+    const { gravar, pulou } = aConfirmar(linhas.map(t => ({ id: t.id, puxa: f.get(t.id) })), abertura);
+    for (const g of gravar) grava('tarefas', g.id, { puxa: g.puxa }, { puxa: g.antes });
+    const dito = [gravar.length && plural(gravar.length, 'responsável confirmado', 'responsáveis confirmados'),
+      pulou && `${pulou} já ${pulou === 1 ? 'tinha' : 'tinham'} responsável escolhido por outra pessoa e ${pulou === 1 ? 'ficou como estava' : 'ficaram como estavam'}.`].filter(Boolean).join('. ');
+    if (dito) recado(dito, gravar.length && (() => {
+      if (LOCAL) A = junta(A, leLocal());
+      const ainda = gravar.filter(g => igual(A.tarefas[g.id]?.puxa, g.puxa));
+      if (!ainda.length) return recado(gravar.length === 1 ? 'Esta escolha já mudou de novo: nada foi desfeito.' : 'Essas escolhas já mudaram de novo: nada foi desfeito.');
+      for (const g of ainda) grava('tarefas', g.id, { puxa: g.antes });
+      const k = gravar.length - ainda.length;
+      if (k) recado(k === 1 ? '1 já tinha mudado de novo e ficou como estava.' : `${k} já tinham mudado de novo e ficaram como estavam.`);
+      setTimeout(foca, 50);
+    }));
+    setTimeout(() => { if (!gravar.length) desenha(); foca(); });
+  });
+  // A busca acima redesenha a tela atrás da caixa: ao cancelar, o navegador não acha mais o botão que a abriu.
+  $('#caixa').addEventListener('close', () => setTimeout(() => { if (!$('#raiz').contains(document.activeElement)) foca(); }), { once: true });
+  conta();
+}
 function abreTarefa(id) {
   const t = tarefa(id), cal = calendario(), p = prazo(t, cal), e = etapa(t.et), abertas = t.decide ? condicoes(t.et, cal).filter(x => x.estado !== 'segue') : [];
   const apaga = t.extra || A.extras[id] ? botaoApagar('extras', id, `Tarefa apagada: ${t.titulo}`) : null, w = [P.espera?.de, P.espera?.ate].includes(id) && espera(cal);
+  const guardado = { puxa: t.puxa, quem: t.quemMudou ? t.quem : null };   // o que a pessoa viu ao abrir
   abre(t.titulo, [
     t.como && h('p', {}, t.como),
     h('p', { class: 'meta' }, h('span', {}, e.nome), t.fonte && h('span', {}, fonteDe(t.fonte)), h('span', {}, p.texto === 'sem prazo' ? p.texto : `prazo ${t.prazoNovo || t.extra || A.extras[id] ? 'de vocês' : t.sug ? 'sugerido' : 'do plano'}: ${p.texto}`)),
@@ -837,23 +1114,33 @@ function abreTarefa(id) {
     t.decide ? campo('Decisão', h('select', { name: 'res', id: 'd-res' }, opcoes([['', 'Ainda não decidida'], ['segue', 'Segue para a próxima etapa'], ['para', 'Para aqui']], t.s === 'feito' ? t.res : '')))
       : campo('Situação', h('select', { name: 's', id: 'd-s' }, opcoes(SIT, t.s))),
     h('div', { class: 'dupla' }, campo(t.decide ? 'Data da decisão' : 'Concluída em', h('input', { type: 'date', name: 'feitoEm', id: 'd-feito', valor: t.feitoEm || '' }), null, t.decide ? 'd-decisao' : 'd-feito'), campo('Prazo próprio', h('input', { type: 'date', name: 'prazo', id: 'd-prazo', valor: t.prazoNovo || '' }), 'Vazio usa o prazo do painel.')),
-    marcas('quem', gente(), t.quem, 'd-quem'),
+    !t.decide && campoLider('d-puxa', t.dono || '', !socioUnico(t.quem), t.sugere && `Sugestão do painel: ${pessoa(t.sugere).curto}.`),
+    marcas('quem', gente(), t.quem, t.decide ? 'd-quem-dec' : 'd-quem', t.decide ? 'Quem decide' : 'Quem mais participa'),
     campo('Anotação', h('textarea', { name: 'nota', id: 'd-nota', rows: 3 }, t.nota || '')),
     campo('Endereço da prova', h('input', { type: 'url', name: 'prova', id: 'd-prova', placeholder: 'https://', pattern: 'https://.*', valor: t.prova || '' }), 'Parecer, resposta, proposta, planilha.'),
   ], f => {
     const quem = f.getAll('quem'), padrao = (P.tarefas.find(x => x.id === id) || A.extras[id]).quem;
-    const x = { nota: f.get('nota').trim(), prova: f.get('prova').trim(), prazo: f.get('prazo') || null, quem: quem.length && String([...quem].sort()) !== String([...padrao].sort()) ? quem : null };
+    const escolha = escolhaDaTarefa(lista(padrao) || [], guardado, f.get('puxa') || '', quem);
+    const x = { nota: f.get('nota').trim(), prova: f.get('prova').trim(), prazo: f.get('prazo') || null, quem: escolha.quem, ...(!t.decide && { puxa: escolha.puxa }) };
     if (t.decide) { x.res = f.get('res') || null; x.s = x.res ? 'feito' : 'fazer'; } else x.s = f.get('s');
     x.feitoEm = x.s === 'feito' ? f.get('feitoEm') || hoje() : null;
     if (t.decide && x.res && (t.s !== 'feito' || t.res !== x.res)) grava('diario', novoId(), { data: x.feitoEm, quem: quem.length ? quem : t.quem,
       texto: `${e.nome}: ${x.res === 'para' ? 'parar aqui' : 'seguir para a próxima etapa'}${x.res === 'segue' && abertas.length ? `, com ${plural(abertas.length, 'condição aberta', 'condições abertas')}` : ''}.${x.nota ? ' ' + x.nota : ''}` });
-    grava('tarefas', id, x, { nota: t.nota, prova: t.prova, prazo: t.prazoNovo, quem: t.quemMudou ? t.quem : null, s: t.s, res: t.res, feitoEm: t.feitoEm });
+    grava('tarefas', id, x, { nota: t.nota, prova: t.prova, prazo: t.prazoNovo, ...guardado, s: t.s, res: t.res, feitoEm: t.feitoEm });
   }, apaga);
+  escondeLider();
 }
 function abreNova(et) {
+  const meu = gente().some(p => p.socio && p.id === eu) ? eu : '';
   abre(`Nova tarefa em ${etapa(et).nome}`, [campo('Tarefa', h('input', { name: 'titulo', id: 'n-titulo', required: true, maxlength: 160 })), campo('Como fazer', h('textarea', { name: 'como', id: 'n-como', rows: 3 })),
-    campo('Prazo', h('input', { type: 'date', name: 'prazo', id: 'n-prazo' })), marcas('quem', gente(), eu ? [eu] : [], 'n-quem')],
-  f => { grava('extras', `x-${novoId()}`, { et, grupo: 'Acrescentadas', titulo: f.get('titulo').trim(), como: f.get('como').trim(), prazo: f.get('prazo') || null, quem: f.getAll('quem') }); });
+    campo('Prazo', h('input', { type: 'date', name: 'prazo', id: 'n-prazo' })), campoLider('n-puxa', meu, true), marcas('quem', gente(), [], 'n-quem', 'Quem mais participa')],
+  f => {
+    const lead = f.get('puxa'), outros = f.getAll('quem').filter(i => i !== lead), quem = lead ? [...outros, lead] : outros, id = `x-${novoId()}`;
+    grava('extras', id, { et, grupo: 'Acrescentadas', titulo: f.get('titulo').trim(), como: f.get('como').trim(), prazo: f.get('prazo') || null, quem });
+    const { puxa } = escolhaDaTarefa(quem, {}, lead, quem);
+    if (puxa) grava('tarefas', id, { puxa });
+  });
+  escondeLider();
 }
 const EMPRESA = 'emp';   // quem pagou, quando não foi um sócio do próprio bolso
 function abreGasto(x) {
@@ -902,9 +1189,35 @@ function abreHoras(k) {
   });
 }
 function abreDecisao(x) {
-  abre(x ? 'Mudar a decisão' : 'Anotar uma decisão', [campo('O que foi decidido', h('textarea', { name: 'texto', id: 'x-texto', rows: 4, required: true }, x?.texto || '')), campo('Data', h('input', { type: 'date', name: 'data', id: 'x-data', required: true, valor: x?.data || hoje() })), marcas('quem', gente().filter(p => p.socio), x?.quem || P.pessoas.filter(p => p.socio).map(p => p.id), 'x-quem', 'Quem decidiu')],
+  abre(x ? 'Mudar a decisão' : 'Anotar uma decisão', [campo('O que foi decidido', h('textarea', { name: 'texto', id: 'x-texto', rows: 4, required: true }, x?.texto || '')), campo('Data', h('input', { type: 'date', name: 'data', id: 'x-data', required: true, max: '9999-12-31', valor: x?.data || hoje() })), marcas('quem', gente().filter(p => p.socio), Array.isArray(x?.quem) ? x.quem : P.pessoas.filter(p => p.socio).map(p => p.id), 'x-quem', 'Quem decidiu')],
     f => { grava('diario', x?.id || novoId(), { texto: f.get('texto').trim(), data: f.get('data'), quem: f.getAll('quem') }, x || {}); },
     x && botaoApagar('diario', x.id, 'Decisão apagada'));
+}
+// A data não muda depois de registrada: é ela que identifica a reunião. Só a que veio estragada dá para corrigir.
+const SEM_HORA = '1970-01-01T00:00:00.000Z';
+function abreReuniao(x) {
+  const jaHavia = new Set(reunioes().filter(y => y.id !== x?.id).map(y => y.data)), fixa = !!x && ehData(x.data);
+  abre(x ? 'Mudar o registro da reunião' : 'Registrar a reunião', [
+    campo('Data', h('input', { type: 'date', name: 'data', id: 'reu-data', required: true, readonly: fixa, max: hoje(), valor: x?.data || hoje() }), fixa && 'Para corrigir a data, apague e registre de novo.'),
+    marcas('reu-quem', gente().filter(p => p.socio), lista(x?.quem) || [], 'reu-quem', 'Quem participou'),
+    campo('Anotação', h('textarea', { name: 'nota', id: 'reu-nota', rows: 4 }, anotacaoDe(x)), 'Se quiser.')],
+  (f, form) => {
+    if (LOCAL) A = junta(A, leLocal());   // outra aba pode ter registrado com a caixa aberta
+    if (x && A.diario[x.id]?.apagado) { recado('Este registro foi apagado por outra pessoa. Nada foi salvo.'); setTimeout(desenha); return; }
+    const data = fixa ? x.data : f.get('data'), r = registroReuniao({ data, quem: f.getAll('reu-quem'), nota: f.get('nota') }, hoje(), x?.id);
+    if (!r) return recusa(form.elements.data, 'Escolha hoje ou um dia que já passou.');
+    if (!fixa && jaHavia.has(data)) return recusa(form.elements.data, 'Já há uma reunião registrada nesse dia. Mude o registro dela no Diário.');
+    // Registrada por outra pessoa com a caixa aberta: o que ficou em branco aqui não apaga o que ela pôs.
+    const ja = A.diario[r.id], base = x || (ja && !ja.apagado ? { quem: [], nota: '', texto: 'Reunião dos sócios.', reuniao: true, data: ja.data } : ja || {});
+    // Registro que este aparelho ainda não viu: outro sócio pode ter acabado de fazer o mesmo, sem ter chegado aqui. O que ficou
+    // em branco leva hora antiga, para perder na junção com o que ele preencheu.
+    const brancos = x || ja ? [] : [['quem', !r.reg.quem.length], ['nota', !r.reg.nota], ['texto', !r.reg.nota]].filter(b => b[1]).map(b => b[0]);
+    if (grava('diario', r.id, r.reg, base) && brancos.length) {
+      for (const k of brancos) A.diario[r.id].t[k] = SEM_HORA;
+      guardaLocal();
+    }
+    for (const i of r.limpar) grava('diario', i, { visto: null });
+  }, x && botaoApagar('diario', x.id, 'Registro da reunião apagado'));
 }
 function abreNota(titulo, atual, ao) { abre(titulo, campo('Anotação', h('textarea', { name: 'nota', id: 'o-nota', rows: 5 }, atual || '')), f => { ao(f.get('nota').trim()); }); }
 function abreInicio() {
@@ -969,11 +1282,11 @@ function vesteAba() {   // nome e símbolo na aba do navegador
   document.title = `Painel ${P.titulo}`;
   if (P.marca && !$('link[rel=icon]')) document.head.append(h('link', { rel: 'icon', href: P.marca.simbolo }));
 }
-const DESENHOS = { agora: telaAgora, etapas: telaEtapas, testes: telaTestes, dinheiro: telaDinheiro, operacao: telaOperacao, riscos: telaRiscos, socios: telaSocios, diario: telaDiario };
+const DESENHOS = { agora: telaAgora, etapas: telaEtapas, testes: telaTestes, dinheiro: telaDinheiro, operacao: telaOperacao, riscos: telaRiscos, socios: telaSocios, diario: telaDiario, pauta: telaPauta };
 let destino = null;   // o que mostrar depois de desenhar a tela
 function vai(tela, alvo) { destino = alvo; if (location.hash === `#${tela}`) desenha(); else location.hash = tela; }
 // Ao tirar da tela um campo em que se digita, o Chrome dispara change nele: sem esta trava, gravaria o número pela metade.
-let telaAnterior = null, trocando = false;
+let telaAnterior = null, veio = null, trocando = false;   // veio: a tela de antes da pauta, para o Voltar
 function poeTela(...x) { trocando = true; $('#raiz').replaceChildren(...x); trocando = false; }
 // O campo grava ao perder o foco, e isso redesenha a tela. Com o mouse ainda apertado num botão, trocá-lo faria o clique
 // se perder: o desenho espera soltar.
@@ -982,7 +1295,8 @@ const solta = () => setTimeout(() => { apertado = false; if (devendo) desenha();
 function desenha() {
   devendo = apertado;
   if (apertado || !P || (!LOCAL && !conexao)) return;
-  const tela = TELAS.some(t => t[0] === location.hash.slice(1)) ? location.hash.slice(1) : 'agora', at = document.activeElement;
+  const tela = Object.hasOwn(DESENHOS, location.hash.slice(1)) ? location.hash.slice(1) : 'agora', at = document.activeElement;
+  if (tela === 'pauta' && telaAnterior !== tela) veio = telaAnterior;
   if (at?.dataset.digitado && telaAnterior !== tela && $('#raiz').contains(at)) at.dispatchEvent(new Event('change'));   // saiu da tela: vale o que digitou
   const cal = calendario(), foco = at?.id && $('#raiz').contains(at) ? { id: at.id, v: at.dataset.digitado ? at.value : null, a: at.selectionStart, b: at.selectionEnd, i: at.matches('.marca') ? [...document.querySelectorAll('.marca')].indexOf(at) : -1 } : null, y = scrollY;
   const corpo = DESENHOS[tela](cal), [nome, final] = P.titulo.split('.'), ajuda = bolha && $('#raiz').contains(bolha) && bolha.id;
@@ -990,13 +1304,14 @@ function desenha() {
     h('header', { class: 'topo' }, h('div', { class: 'miolo' }, h('p', { class: 'marca-nome' }, imagem('simbolo'), h('strong', {}, nome, final && h('i', {}, `.${final}`)), h('span', {}, P.subtitulo)),
       h('p', { class: 'estado' }, h('span', { id: 'situacao' }, situacao), h('button', { id: 't-quem', type: 'button', onclick: abreQuem }, pessoa(eu)?.nome || 'Quem é você?'),
         !LOCAL && h('button', { id: 't-sair', type: 'button', onclick: sai }, 'Sair'))),
-      h('nav', { class: 'miolo', 'aria-label': 'Telas' }, TELAS.map(([a, b]) => h('a', { id: `tela-${a}`, href: `#${a}`, 'aria-current': a === tela ? 'page' : null }, b)))),
+      h('nav', { class: 'miolo', 'aria-label': 'Telas' }, TELAS.map(([a, b]) => h('a', { id: `tela-${a}`, href: `#${a}`, 'aria-current': a === tela ? 'page' : tela === 'pauta' && a === 'diario' ? 'true' : null }, b)))),
     h('main', { class: `tela-${tela}` }, corpo),
     h('footer', { class: 'miolo' }, `Regras e números: ${P.fonte}.`));
+  document.title = `${tela === 'pauta' ? 'Pauta da reunião · ' : ''}Painel ${P.titulo}`;   // é o nome do PDF salvo
   if (telaAnterior === tela) scrollTo(0, y); else { scrollTo(0, 0); $('nav [aria-current]')?.scrollIntoView({ inline: 'center', block: 'nearest' }); }
   telaAnterior = tela;
   const alvo = destino && $(destino); destino = null;
-  if (alvo) { const foca = alvo.matches('[tabindex]'); alvo.scrollIntoView({ block: foca ? 'center' : 'start' }); if (foca) alvo.focus({ preventScroll: true }); }
+  if (alvo) { const foca = alvo.matches('[tabindex], button'); alvo.scrollIntoView({ block: foca ? 'center' : 'start' }); if (foca) alvo.focus({ preventScroll: true }); }
   if (ajuda) { bolha = null; document.getElementById(ajuda)?.showPopover(); requestAnimationFrame(acompanha); }   // os gráficos entram no quadro seguinte e empurram o que vem abaixo
   const el = foco && (document.getElementById(foco.id) || document.querySelectorAll('.marca')[foco.i]);   // a tarefa concluída sai da lista: vale a que ficou no lugar
   if (!el) return;
@@ -1080,6 +1395,6 @@ async function comeca() {
   try { await conecta(); } catch (e) { conexao = null; entradaChave(e.message); }
 }
 
-if (typeof globalThis.__testePainel === 'function') globalThis.__testePainel({ poe: (p, a) => { P = p; A = a || vazio(); }, julga, serie, avaliaRegras, quotas, junta, muda, custoDe, posicaoDinheiro, lerNumero, calendario, conta, vazio, maisMeses, mesesEntre, limite, semMedida, condicoes, mudancas, espera, prazo, atrasada, tarefa, visita, ultimaDeCada });
+if (typeof globalThis.__testePainel === 'function') globalThis.__testePainel({ poe: (p, a) => { P = p; A = a || vazio(); }, julga, serie, avaliaRegras, quotas, junta, muda, custoDe, posicaoDinheiro, lerNumero, calendario, conta, vazio, maisMeses, mesesEntre, limite, semMedida, condicoes, mudancas, espera, prazo, atrasada, tarefa, visita, ultimaDeCada, donoDe, escolhaDaTarefa, aConfirmar, ultimaReuniao, retrato, desde, registroReuniao, anotacaoDe, pauta, semPagador, semRecibo, doBolso, semConferir });
 else comeca().catch(erroGeral);
 })();
