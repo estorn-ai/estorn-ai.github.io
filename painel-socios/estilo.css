@@ -128,7 +128,7 @@ button.liga { display: inline; padding: 0; background: none; }
 .conds span { flex: none; color: var(--suave); font-size: 13px; } .conds .segue span { color: var(--bom); font-weight: 650; } .conds .para span, .conds .parado span, .conds .venceu span { color: var(--mau); font-weight: 650; } .conds .cinza span { color: var(--alerta); font-weight: 650; }
 .mudancas li { display: flex; justify-content: space-between; gap: 16px; padding-block: 7px; border-top: 1px solid var(--fio); overflow-wrap: anywhere; } .mudancas small { flex: none; text-align: end; } .mudancas .texto { display: block; min-height: 0; padding-block: 4px; text-align: start; }
 .lado .rotulo, .larga .rotulo { margin-bottom: 10px; }
-.falta-dono { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; margin-bottom: 12px; padding: 10px 14px; border-radius: 6px; background: var(--plano); } .falta-dono p { flex: 1 1 220px; }
+.avisos { margin-bottom: 12px; padding: 2px 14px; border-radius: 6px; background: var(--plano); } .aviso-linha { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 16px; padding-block: 8px; } .aviso-linha + .aviso-linha { border-top: 1px solid var(--fio); } .aviso-linha p { flex: 1 1 220px; } .aviso-linha.livre p { color: var(--bom); font-weight: 600; }
 .larga > .rotulo { margin: 28px 0 8px; } .larga > button.texto { display: flex; width: fit-content; text-align: start; }
 .etapa > .botoes { gap: 0 24px; margin-top: 6px; }
 
@@ -185,7 +185,7 @@ figcaption { font-weight: 650; margin-bottom: 8px; } svg { display: block; } svg
 .pauta h3 { margin-top: 14px; } .pauta ul { margin-top: 4px; } .pauta li { padding-block: 7px; border-top: 1px solid var(--fio); overflow-wrap: anywhere; } .pauta li > span, .pauta li > small { display: block; max-width: 80ch; white-space: pre-line; }
 .pauta li > .botoes { display: flex; align-items: center; gap: 4px 18px; margin-top: 6px; } .citado { padding-inline-start: 12px; border-inline-start: 3px solid var(--fio); white-space: pre-line; overflow-wrap: anywhere; }
 .carga td, .carga th { text-align: end; white-space: nowrap; } .carga th:first-child { text-align: start; } .carga + .vazio, .rolo + .vazio { margin-top: 8px; }
-.tarefa.livre { background: light-dark(#eefaf3, #0f2f25); border-radius: 6px; } .aviso-livre { margin-bottom: 12px; color: var(--bom); font-weight: 600; }
+.tarefa.livre { background: light-dark(#eefaf3, #0f2f25); border-radius: 6px; }
 .par { display: flex; flex-wrap: wrap; gap: 0 22px; }
 .pauta section > p { max-width: 80ch; margin-block: 4px; } .pauta section > button, .pauta section > .botoes { margin-top: 12px; }
 
