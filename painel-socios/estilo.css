@@ -1,3 +1,6 @@
+/* Letra: Figtree, Copyright 2022 The Figtree Project Authors (https://github.com/erikdkennedy/figtree), sob a SIL Open Font License 1.1
+   (https://openfontlicense.org). O arquivo fica junto da página, só com as letras latinas: nada vem de outro servidor. */
+@font-face { font-family: "Figtree"; src: url(figtree.woff2) format("woff2"); font-weight: 300 900; font-style: normal; font-display: swap; }
 :root {
   color-scheme: light dark;
   --fundo: light-dark(#ffffff, #0b1927); --tinta: light-dark(#0f172a, #e6edf4); --suave: light-dark(#475569, #a3b3c4);
@@ -9,7 +12,7 @@
 * { box-sizing: border-box; min-width: 0; }
 [hidden] { display: none !important; }
 html { -webkit-text-size-adjust: 100%; }
-body { margin: 0; background: var(--fundo); color: var(--tinta); font: 15px/1.5 "Source Sans 3", "Source Sans Pro", "Segoe UI", system-ui, sans-serif; overflow-x: clip; overflow-wrap: break-word; }
+body { margin: 0; background: var(--fundo); color: var(--tinta); font: 15px/1.5 "Figtree", "Segoe UI", system-ui, sans-serif; overflow-x: clip; overflow-wrap: break-word; }
 h1, h2, h3, p, ul, ol, dl, dd, figure, fieldset { margin: 0; padding: 0; }
 ul, ol { list-style: none; }
 h1 { font-size: clamp(26px, 3.8vw, 38px); line-height: 1.08; font-weight: 650; letter-spacing: -.01em; }
