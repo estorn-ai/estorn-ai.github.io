@@ -16,6 +16,8 @@
   --bom: light-dark(#15803d, #5fd39a); --mau: light-dark(#b91c1c, #ff9a94); --alerta: light-dark(#a04a06, #f7b65a);
   --botao: light-dark(#0e7490, #0e7490);
 }
+/* Tema escolhido pela pessoa; sem escolha, vale o do aparelho. */
+[data-tema=claro] { color-scheme: light; } [data-tema=escuro] { color-scheme: dark; }
 * { box-sizing: border-box; min-width: 0; }
 [hidden] { display: none !important; }
 html { -webkit-text-size-adjust: 100%; }
@@ -41,7 +43,7 @@ button:disabled { opacity: .6; cursor: default; }
 [data-fonte=lora] body, .fonte-lora { font-family: "Lora", Georgia, serif; }
 [data-fonte=josefin] body, .fonte-josefin { font-family: "Josefin Sans", "Segoe UI", system-ui, sans-serif; }
 [data-fonte=aparelho] body, .fonte-aparelho { font-family: system-ui, "Segoe UI", sans-serif; }
-.fontes label { font-size: 17px; min-height: 44px; } input[type=radio] { width: 20px; height: 20px; accent-color: var(--botao); }
+.fontes label, .temas label { font-size: 17px; min-height: 44px; } fieldset.resps.temas { flex-direction: row; flex-wrap: wrap; gap: 0 22px; margin-bottom: 10px; } input[type=radio] { width: 20px; height: 20px; accent-color: var(--botao); }
 button.so-ico { min-width: 44px; padding-inline: 12px; justify-content: center; } button.so-ico > .ico { margin: 0; }
 .ico { display: inline-block; flex: none; width: 1em; height: 1em; fill: currentColor; vertical-align: -.125em; }
 button > .ico, .botao > .ico { margin-inline-end: .5em; } .selo .ico { width: .9em; height: .9em; margin-inline-end: .4em; }
@@ -245,7 +247,7 @@ dialog { scroll-padding-bottom: 96px; } fieldset.resps { flex-direction: column;
 /* Papel: sempre claro, mesmo com o aparelho no escuro, e sem o que só serve na tela. Os botões das outras telas ficam,
    porque o nome das tarefas está neles. */
 @media print {
-  :root { color-scheme: light; }
+  :root, :root[data-tema] { color-scheme: light; }
   body { background: #fff; }
   .topo, footer, .so-tela, .dica, [popover], dialog, #recado { display: none !important; }
   main.tela-pauta { padding: 0; }

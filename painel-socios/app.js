@@ -67,7 +67,7 @@ const ICONES = {
   sino: [448, 'M224 0c-17.7 0-32 14.3-32 32l0 3.2C119 50 64 114.6 64 192l0 21.7c0 48.1-16.4 94.8-46.4 132.4L7.8 358.3C2.7 364.6 0 372.4 0 380.5 0 400.1 15.9 416 35.5 416l376.9 0c19.6 0 35.5-15.9 35.5-35.5 0-8.1-2.7-15.9-7.8-22.2l-9.8-12.2C400.4 308.5 384 261.8 384 213.7l0-21.7c0-77.4-55-142-128-156.8l0-3.2c0-17.7-14.3-32-32-32zM162 464c7.1 27.6 32.2 48 62 48s54.9-20.4 62-48l-124 0z'],
   conversas: [576, 'M384 144c0 97.2-86 176-192 176-26.7 0-52.1-5-75.2-14L35.2 349.2c-9.3 4.9-20.7 3.2-28.2-4.2s-9.2-18.9-4.2-28.2l35.6-67.2C14.3 220.2 0 183.6 0 144 0 46.8 86-32 192-32S384 46.8 384 144zm0 368c-94.1 0-172.4-62.1-188.8-144 120-1.5 224.3-86.9 235.8-202.7 83.3 19.2 145 88.3 145 170.7 0 39.6-14.3 76.2-38.4 105.6l35.6 67.2c4.9 9.3 3.2 20.7-4.2 28.2s-18.9 9.2-28.2 4.2L459.2 498c-23.1 9-48.5 14-75.2 14z'],
   conversa: [512, 'M512 240c0 132.5-114.6 240-256 240-37.1 0-72.3-7.4-104.1-20.7L33.5 510.1c-9.4 4-20.2 1.7-27.1-5.8S-2 485.8 2.8 476.8l48.8-92.2C19.2 344.3 0 294.3 0 240 0 107.5 114.6 0 256 0S512 107.5 512 240z'],
-  fonte: [512, 'M285.1 50.7C279.9 39.3 268.5 32 256 32s-23.9 7.3-29.1 18.7L59.5 416 48 416c-17.7 0-32 14.3-32 32s14.3 32 32 32l88 0c17.7 0 32-14.3 32-32s-14.3-32-32-32l-6.1 0 22-48 208.3 0 22 48-6.1 0c-17.7 0-32 14.3-32 32s14.3 32 32 32l88 0c17.7 0 32-14.3 32-32s-14.3-32-32-32l-11.5 0-167.4-365.3zM330.8 304L181.2 304 256 140.8 330.8 304z'],
+  aparencia: [512, 'M512 256c0 .9 0 1.8 0 2.7-.4 36.5-33.6 61.3-70.1 61.3L344 320c-26.5 0-48 21.5-48 48 0 3.4 .4 6.7 1 9.9 2.1 10.2 6.5 20 10.8 29.9 6.1 13.8 12.1 27.5 12.1 42 0 31.8-21.6 60.7-53.4 62-3.5 .1-7 .2-10.6 .2-141.4 0-256-114.6-256-256S114.6 0 256 0 512 114.6 512 256zM128 288a32 32 0 1 0 -64 0 32 32 0 1 0 64 0zm0-96a32 32 0 1 0 0-64 32 32 0 1 0 0 64zM288 96a32 32 0 1 0 -64 0 32 32 0 1 0 64 0zm96 96a32 32 0 1 0 0-64 32 32 0 1 0 0 64z'],
 };
 const icone = n => h('svg:svg', { class: 'ico', viewBox: `0 0 ${ICONES[n][0]} 512`, 'aria-hidden': 'true', focusable: 'false' }, h('svg:path', { d: ICONES[n][1] }));
 const opcoes = (lista, atual) => lista.map(([v, r]) => h('option', { value: v, selected: String(v) === String(atual ?? '') }, r));
@@ -107,7 +107,13 @@ const guarda = {
   tirar(k) { try { sessionStorage.removeItem(k); localStorage.removeItem(k); } catch { /* sem armazenamento */ } },
 };
 
-// A fonte do painel é escolha de cada pessoa em cada aparelho: fica só no navegador, não vai para o GitHub e continua depois de Sair.
+// A aparência do painel (tema e fonte) é escolha de cada pessoa em cada aparelho: fica só no navegador, não vai para o GitHub e continua depois de Sair.
+const TEMAS = [['aparelho', 'Do aparelho'], ['claro', 'Claro'], ['escuro', 'Escuro']], COR_DO_TEMA = { claro: '#ffffff', escuro: '#0b1927' };
+const temaAtual = () => { const v = guarda.ler('painel.tema', true); return TEMAS.some(x => x[0] === v) ? v : TEMAS[0][0]; };
+const poeTema = v => { const r = document.documentElement; if (!r) return; if (v === TEMAS[0][0]) delete r.dataset.tema; else r.dataset.tema = v;
+  // a cor da barra do navegador acompanha o tema escolhido; sem escolha, volta a seguir o aparelho
+  document.querySelectorAll('meta[name=theme-color]').forEach(m => { m.content = COR_DO_TEMA[v] || COR_DO_TEMA[/dark/.test(m.media) ? 'escuro' : 'claro']; }); };
+poeTema(temaAtual());
 const FONTES = [['figtree', 'Figtree'], ['lora', 'Lora'], ['josefin', 'Josefin Sans'], ['aparelho', 'Fonte do aparelho']];
 const fonteAtual = () => { const v = guarda.ler('painel.fonte', true); return FONTES.some(x => x[0] === v) ? v : FONTES[0][0]; };   // o que está guardado pode ser qualquer coisa
 const poeFonte = v => { const r = document.documentElement; if (!r) return; if (v === FONTES[0][0]) delete r.dataset.fonte; else r.dataset.fonte = v; };   // sem página (teste das regras), nada a fazer
@@ -1422,14 +1428,14 @@ function abreQuem() {
   abre('Quem está usando', campo('Nome', h('select', { name: 'eu', id: 'q-eu' }, opcoes(gente().map(p => [p.id, p.lista]), eu)), 'Aparece ao lado de cada mudança.'),
     f => { eu = f.get('eu'); guarda.por('painel.quem', eu, true); desenha(); });
 }
-function abreFonte() {
-  const atual = fonteAtual();
-  abre('Fonte do painel', [h('p', {}, 'Vale só neste aparelho. As outras pessoas continuam com a fonte que escolheram.'),
-    h('fieldset', { class: 'resps fontes', 'aria-labelledby': 'l-fonte' }, h('legend', {}, rotulo(h('span', { id: 'l-fonte' }, 'Fonte'), 'q-fonte', 'Fonte')),
-      FONTES.map(([v, nome]) => h('label', { class: `fonte-${v}` }, h('input', { type: 'radio', name: 'fonte', id: `fo-${v}`, value: v, checked: v === atual, onchange: () => poeFonte(v) }), nome)))],
-    f => { guarda.por('painel.fonte', f.get('fonte'), true); });
-  // Escolher já mostra a fonte na tela; fechar sem salvar volta à que estava guardada.
-  $('#caixa').addEventListener('close', () => poeFonte(fonteAtual()), { once: true });
+function abreAparencia() {
+  const grupo = (nome, pre, titulo, lista, atual, poe) => h('fieldset', { class: `resps ${nome}s`, 'aria-labelledby': `l-${nome}` }, h('legend', {}, rotulo(h('span', { id: `l-${nome}` }, titulo), `q-${nome}`, titulo)),
+    lista.map(([v, texto]) => h('label', { class: `${nome}-${v}` }, h('input', { type: 'radio', name: nome, id: `${pre}-${v}`, value: v, checked: v === atual, onchange: () => poe(v) }), texto)));
+  abre('Aparência do painel', [h('p', {}, 'Vale só neste aparelho. As outras pessoas continuam com a aparência que escolheram.'),
+    grupo('tema', 'te', 'Tema', TEMAS, temaAtual(), poeTema), grupo('fonte', 'fo', 'Fonte', FONTES, fonteAtual(), poeFonte)],
+    f => { guarda.por('painel.tema', f.get('tema'), true); guarda.por('painel.fonte', f.get('fonte'), true); });
+  // Escolher já mostra o tema e a fonte na tela; fechar sem salvar volta ao que estava guardado.
+  $('#caixa').addEventListener('close', () => { poeTema(temaAtual()); poeFonte(fonteAtual()); }, { once: true });
 }
 function abreNomes() {
   const via = Object.fromEntries(P.pessoas.map(p => [p.id, nomeDado(p.id)]));
@@ -1504,7 +1510,7 @@ function desenha() {
   const corpo = DESENHOS[tela](cal), [nome, final] = P.titulo.split('.'), ajuda = bolha && $('#raiz').contains(bolha) && bolha.id;
   poeTela(
     h('header', { class: 'topo' }, h('div', { class: 'miolo' }, h('p', { class: 'marca-nome' }, imagem('simbolo'), h('strong', {}, nome, final && h('i', {}, `.${final}`)), h('span', {}, P.subtitulo)),
-      h('p', { class: 'estado' }, h('span', { id: 'situacao' }, situacao), h('button', { ico: 'fonte', class: 'so-ico', id: 't-fonte', type: 'button', 'aria-label': 'Fonte do painel', title: 'Fonte do painel', onclick: abreFonte }), h('button', { ico: 'pessoa', id: 't-quem', type: 'button', onclick: abreQuem }, pessoa(eu)?.nome || 'Quem é você?'),
+      h('p', { class: 'estado' }, h('span', { id: 'situacao' }, situacao), h('button', { ico: 'aparencia', class: 'so-ico', id: 't-aparencia', type: 'button', 'aria-label': 'Aparência do painel', title: 'Aparência do painel', onclick: abreAparencia }), h('button', { ico: 'pessoa', id: 't-quem', type: 'button', onclick: abreQuem }, pessoa(eu)?.nome || 'Quem é você?'),
         !LOCAL && h('button', { ico: 'sair', id: 't-sair', type: 'button', title: 'Sair', onclick: sai }, 'Sair'))),
       h('nav', { class: 'miolo', 'aria-label': 'Telas' }, TELAS.map(([a, b, c]) => h('a', { ico: c, id: `tela-${a}`, href: `#${a}`, 'aria-current': a === tela ? 'page' : tela === 'pauta' && a === 'diario' ? 'true' : null }, b)))),
     h('main', { class: `tela-${tela}` }, corpo),
