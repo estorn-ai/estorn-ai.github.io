@@ -16,11 +16,59 @@ function h(tag, at, ...filhos) {
     if (k.startsWith('on')) el.addEventListener(k.slice(2), v);
     else if (k === 'est') for (const [p, x] of Object.entries(v)) el.style.setProperty(p, x);
     else if (k === 'valor') el.value = v;
+    else if (k === 'ico') el.append(icone(v));   // o desenho vem antes do texto
     else el.setAttribute(k, v === true ? '' : v);
   }
   for (const f of filhos.flat(Infinity)) if (f != null && f !== false) el.append(f instanceof Node ? f : String(f));
   return el;
 }
+// Ícones: Font Awesome Free 7.3.1, de Fonticons, Inc. (https://fontawesome.com), licença CC BY 4.0 (https://fontawesome.com/license/free).
+// Só o traço de cada desenho usado, sem mudança, guardado aqui dentro: a página não busca nada fora dela. Cada um: [largura, traço].
+const ICONES = {
+  casa: [512, 'M277.8 8.6c-12.3-11.4-31.3-11.4-43.5 0l-224 208c-9.6 9-12.8 22.9-8 35.1S18.8 272 32 272l16 0 0 176c0 35.3 28.7 64 64 64l288 0c35.3 0 64-28.7 64-64l0-176 16 0c13.2 0 25-8.1 29.8-20.3s1.6-26.2-8-35.1l-224-208zM240 320l32 0c26.5 0 48 21.5 48 48l0 96-128 0 0-96c0-26.5 21.5-48 48-48z'],
+  etapas: [512, 'M133.8 36.3c10.9 7.6 13.5 22.6 5.9 33.4l-56 80c-4.1 5.8-10.5 9.5-17.6 10.1S52 158 47 153L7 113C-2.3 103.6-2.3 88.4 7 79S31.6 69.7 41 79l19.8 19.8 39.6-56.6c7.6-10.9 22.6-13.5 33.4-5.9zm0 160c10.9 7.6 13.5 22.6 5.9 33.4l-56 80c-4.1 5.8-10.5 9.5-17.6 10.1S52 318 47 313L7 273c-9.4-9.4-9.4-24.6 0-33.9s24.6-9.4 33.9 0l19.8 19.8 39.6-56.6c7.6-10.9 22.6-13.5 33.4-5.9zM224 96c0-17.7 14.3-32 32-32l224 0c17.7 0 32 14.3 32 32s-14.3 32-32 32l-224 0c-17.7 0-32-14.3-32-32zm0 160c0-17.7 14.3-32 32-32l224 0c17.7 0 32 14.3 32 32s-14.3 32-32 32l-224 0c-17.7 0-32-14.3-32-32zM160 416c0-17.7 14.3-32 32-32l288 0c17.7 0 32 14.3 32 32s-14.3 32-32 32l-288 0c-17.7 0-32-14.3-32-32zM64 376a40 40 0 1 1 0 80 40 40 0 1 1 0-80z'],
+  frasco: [448, 'M288 0L128 0C110.3 0 96 14.3 96 32s14.3 32 32 32L128 215.5 7.5 426.3C2.6 435 0 444.7 0 454.7 0 486.4 25.6 512 57.3 512l333.4 0c31.6 0 57.3-25.6 57.3-57.3 0-10-2.6-19.8-7.5-28.4L320 215.5 320 64c17.7 0 32-14.3 32-32S337.7 0 320 0L288 0zM192 215.5l0-151.5 64 0 0 151.5c0 11.1 2.9 22.1 8.4 31.8l41.6 72.7-164 0 41.6-72.7c5.5-9.7 8.4-20.6 8.4-31.8z'],
+  moedas: [512, 'M128 96l0-16c0-44.2 86-80 192-80S512 35.8 512 80l0 16c0 30.6-41.3 57.2-102 70.7-2.4-2.8-4.9-5.5-7.4-8-15.5-15.3-35.5-26.9-56.4-35.5-41.9-17.5-96.5-27.1-154.2-27.1-21.9 0-43.3 1.4-63.8 4.1-.2-1.3-.2-2.7-.2-4.1zM432 353l0-46.2c15.1-3.9 29.3-8.5 42.2-13.9 13.2-5.5 26.1-12.2 37.8-20.3l0 15.4c0 26.8-31.5 50.5-80 65zm0-96l0-33c0-4.5-.4-8.8-1-13 15.5-3.9 30-8.6 43.2-14.2s26.1-12.2 37.8-20.3l0 15.4c0 26.8-31.5 50.5-80 65zM0 240l0-16c0-44.2 86-80 192-80s192 35.8 192 80l0 16c0 44.2-86 80-192 80S0 284.2 0 240zm384 96c0 44.2-86 80-192 80S0 380.2 0 336l0-15.4c11.6 8.1 24.5 14.7 37.8 20.3 41.9 17.5 96.5 27.1 154.2 27.1s112.3-9.7 154.2-27.1c13.2-5.5 26.1-12.2 37.8-20.3l0 15.4zm0 80.6l0 15.4c0 44.2-86 80-192 80S0 476.2 0 432l0-15.4c11.6 8.1 24.5 14.7 37.8 20.3 41.9 17.5 96.5 27.1 154.2 27.1s112.3-9.7 154.2-27.1c13.2-5.5 26.1-12.2 37.8-20.3z'],
+  engrenagens: [640, 'M415.9 210.5c12.2-3.3 25 2.5 30.5 13.8L465 261.9c10.3 1.4 20.4 4.2 29.9 8.1l35-23.3c10.5-7 24.4-5.6 33.3 3.3l19.2 19.2c8.9 8.9 10.3 22.9 3.3 33.3l-23.3 34.9c1.9 4.7 3.6 9.6 5 14.7 1.4 5.1 2.3 10.1 3 15.2l37.7 18.6c11.3 5.6 17.1 18.4 13.8 30.5l-7 26.2c-3.3 12.1-14.6 20.3-27.2 19.5l-42-2.7c-6.3 8.1-13.6 15.6-21.9 22l2.7 41.9c.8 12.6-7.4 24-19.5 27.2l-26.2 7c-12.2 3.3-24.9-2.5-30.5-13.8l-18.6-37.6c-10.3-1.4-20.4-4.2-29.9-8.1l-35 23.3c-10.5 7-24.4 5.6-33.3-3.3l-19.2-19.2c-8.9-8.9-10.3-22.8-3.3-33.3l23.3-35c-1.9-4.7-3.6-9.6-5-14.7s-2.3-10.2-3-15.2l-37.7-18.6c-11.3-5.6-17-18.4-13.8-30.5l7-26.2c3.3-12.1 14.6-20.3 27.2-19.5l41.9 2.7c6.3-8.1 13.6-15.6 21.9-22l-2.7-41.8c-.8-12.6 7.4-24 19.5-27.2l26.2-7zM448.4 340a44 44 0 1 0 .1 88 44 44 0 1 0 -.1-88zM224.9-45.5l26.2 7c12.1 3.3 20.3 14.7 19.5 27.2l-2.7 41.8c8.3 6.4 15.6 13.8 21.9 22l42-2.7c12.5-.8 23.9 7.4 27.2 19.5l7 26.2c3.2 12.1-2.5 24.9-13.8 30.5l-37.7 18.6c-.7 5.1-1.7 10.2-3 15.2s-3.1 10-5 14.7l23.3 35c7 10.5 5.6 24.4-3.3 33.3L307.3 262c-8.9 8.9-22.8 10.3-33.3 3.3L239 242c-9.5 3.9-19.6 6.7-29.9 8.1l-18.6 37.6c-5.6 11.3-18.4 17-30.5 13.8l-26.2-7c-12.2-3.3-20.3-14.7-19.5-27.2l2.7-41.9c-8.3-6.4-15.6-13.8-21.9-22l-42 2.7c-12.5 .8-23.9-7.4-27.2-19.5l-7-26.2c-3.2-12.1 2.5-24.9 13.8-30.5l37.7-18.6c.7-5.1 1.7-10.1 3-15.2 1.4-5.1 3-10 5-14.7L55.1 46.5c-7-10.5-5.6-24.4 3.3-33.3L77.6-6c8.9-8.9 22.8-10.3 33.3-3.3l35 23.3c9.5-3.9 19.6-6.7 29.9-8.1l18.6-37.6c5.6-11.3 18.3-17 30.5-13.8zM192.4 84a44 44 0 1 0 0 88 44 44 0 1 0 0-88z'],
+  alerta: [512, 'M256 0c14.7 0 28.2 8.1 35.2 21l216 400c6.7 12.4 6.4 27.4-.8 39.5S486.1 480 472 480L40 480c-14.1 0-27.2-7.4-34.4-19.5s-7.5-27.1-.8-39.5l216-400c7-12.9 20.5-21 35.2-21zm0 352a32 32 0 1 0 0 64 32 32 0 1 0 0-64zm0-192c-18.2 0-32.7 15.5-31.4 33.7l7.4 104c.9 12.5 11.4 22.3 23.9 22.3 12.6 0 23-9.7 23.9-22.3l7.4-104c1.3-18.2-13.1-33.7-31.4-33.7z'],
+  pessoas: [640, 'M320 16a104 104 0 1 1 0 208 104 104 0 1 1 0-208zM96 88a72 72 0 1 1 0 144 72 72 0 1 1 0-144zM0 416c0-70.7 57.3-128 128-128 12.8 0 25.2 1.9 36.9 5.4-32.9 36.8-52.9 85.4-52.9 138.6l0 16c0 11.4 2.4 22.2 6.7 32L32 480c-17.7 0-32-14.3-32-32l0-32zm521.3 64c4.3-9.8 6.7-20.6 6.7-32l0-16c0-53.2-20-101.8-52.9-138.6 11.7-3.5 24.1-5.4 36.9-5.4 70.7 0 128 57.3 128 128l0 32c0 17.7-14.3 32-32 32l-86.7 0zM472 160a72 72 0 1 1 144 0 72 72 0 1 1 -144 0zM160 432c0-88.4 71.6-160 160-160s160 71.6 160 160l0 16c0 17.7-14.3 32-32 32l-256 0c-17.7 0-32-14.3-32-32l0-16z'],
+  livro: [448, 'M384 512L96 512c-53 0-96-43-96-96L0 96C0 43 43 0 96 0L400 0c26.5 0 48 21.5 48 48l0 288c0 20.9-13.4 38.7-32 45.3l0 66.7c17.7 0 32 14.3 32 32s-14.3 32-32 32l-32 0zM96 384c-17.7 0-32 14.3-32 32s14.3 32 32 32l256 0 0-64-256 0zm32-232c0 13.3 10.7 24 24 24l176 0c13.3 0 24-10.7 24-24s-10.7-24-24-24l-176 0c-13.3 0-24 10.7-24 24zm24 72c-13.3 0-24 10.7-24 24s10.7 24 24 24l176 0c13.3 0 24-10.7 24-24s-10.7-24-24-24l-176 0z'],
+  entrar: [512, 'M345 273c9.4-9.4 9.4-24.6 0-33.9L201 95c-6.9-6.9-17.2-8.9-26.2-5.2S160 102.3 160 112l0 80-112 0c-26.5 0-48 21.5-48 48l0 32c0 26.5 21.5 48 48 48l112 0 0 80c0 9.7 5.8 18.5 14.8 22.2s19.3 1.7 26.2-5.2L345 273zm7 143c-17.7 0-32 14.3-32 32s14.3 32 32 32l64 0c53 0 96-43 96-96l0-256c0-53-43-96-96-96l-64 0c-17.7 0-32 14.3-32 32s14.3 32 32 32l64 0c17.7 0 32 14.3 32 32l0 256c0 17.7-14.3 32-32 32l-64 0z'],
+  sair: [512, 'M505 273c9.4-9.4 9.4-24.6 0-33.9L361 95c-6.9-6.9-17.2-8.9-26.2-5.2S320 102.3 320 112l0 80-112 0c-26.5 0-48 21.5-48 48l0 32c0 26.5 21.5 48 48 48l112 0 0 80c0 9.7 5.8 18.5 14.8 22.2s19.3 1.7 26.2-5.2L505 273zM160 96c17.7 0 32-14.3 32-32s-14.3-32-32-32L96 32C43 32 0 75 0 128L0 384c0 53 43 96 96 96l64 0c17.7 0 32-14.3 32-32s-14.3-32-32-32l-64 0c-17.7 0-32-14.3-32-32l0-256c0-17.7 14.3-32 32-32l64 0z'],
+  pessoa: [448, 'M224 248a120 120 0 1 0 0-240 120 120 0 1 0 0 240zm-29.7 56C95.8 304 16 383.8 16 482.3 16 498.7 29.3 512 45.7 512l356.6 0c16.4 0 29.7-13.3 29.7-29.7 0-98.5-79.8-178.3-178.3-178.3l-59.4 0z'],
+  relogio: [512, 'M256 0a256 256 0 1 1 0 512 256 256 0 1 1 0-512zM232 120l0 136c0 8 4 15.5 10.7 20l96 64c11 7.4 25.9 4.4 33.3-6.7s4.4-25.9-6.7-33.3L280 243.2 280 120c0-13.3-10.7-24-24-24s-24 10.7-24 24z'],
+  recibo: [384, 'M14 2.2C22.5-1.7 32.5-.3 39.6 5.8L80 40.4 120.4 5.8c9-7.7 22.3-7.7 31.2 0L192 40.4 232.4 5.8c9-7.7 22.2-7.7 31.2 0L304 40.4 344.4 5.8c7.1-6.1 17.1-7.5 25.6-3.6S384 14.6 384 24l0 464c0 9.4-5.5 17.9-14 21.8s-18.5 2.5-25.6-3.6l-40.4-34.6-40.4 34.6c-9 7.7-22.2 7.7-31.2 0l-40.4-34.6-40.4 34.6c-9 7.7-22.3 7.7-31.2 0L80 471.6 39.6 506.2c-7.1 6.1-17.1 7.5-25.6 3.6S0 497.4 0 488L0 24C0 14.6 5.5 6.1 14 2.2zM104 136c-13.3 0-24 10.7-24 24s10.7 24 24 24l176 0c13.3 0 24-10.7 24-24s-10.7-24-24-24l-176 0zM80 352c0 13.3 10.7 24 24 24l176 0c13.3 0 24-10.7 24-24s-10.7-24-24-24l-176 0c-13.3 0-24 10.7-24 24zm24-120c-13.3 0-24 10.7-24 24s10.7 24 24 24l176 0c13.3 0 24-10.7 24-24s-10.7-24-24-24l-176 0z'],
+  escolhe: [640, 'M286 304c98.5 0 178.3 79.8 178.3 178.3 0 16.4-13.3 29.7-29.7 29.7L78 512c-16.4 0-29.7-13.3-29.7-29.7 0-98.5 79.8-178.3 178.3-178.3l59.4 0zM585.7 105.9c7.8-10.7 22.8-13.1 33.5-5.3s13.1 22.8 5.3 33.5L522.1 274.9c-4.2 5.7-10.7 9.4-17.7 9.8s-14-2.2-18.9-7.3l-46.4-48c-9.2-9.5-9-24.7 .6-33.9 9.5-9.2 24.7-8.9 33.9 .6l26.5 27.4 85.6-117.7zM256.3 248a120 120 0 1 1 0-240 120 120 0 1 1 0 240z'],
+  anota: [512, 'M471.6 21.7c-21.9-21.9-57.3-21.9-79.2 0L368 46.1 465.9 144 490.3 119.6c21.9-21.9 21.9-57.3 0-79.2L471.6 21.7zm-299.2 220c-6.1 6.1-10.8 13.6-13.5 21.9l-29.6 88.8c-2.9 8.6-.6 18.1 5.8 24.6s15.9 8.7 24.6 5.8l88.8-29.6c8.2-2.7 15.7-7.4 21.9-13.5L432 177.9 334.1 80 172.4 241.7zM96 64C43 64 0 107 0 160L0 416c0 53 43 96 96 96l256 0c53 0 96-43 96-96l0-96c0-17.7-14.3-32-32-32s-32 14.3-32 32l0 96c0 17.7-14.3 32-32 32L96 448c-17.7 0-32-14.3-32-32l0-256c0-17.7 14.3-32 32-32l96 0c17.7 0 32-14.3 32-32s-14.3-32-32-32L96 64z'],
+  volta: [512, 'M9.4 233.4c-12.5 12.5-12.5 32.8 0 45.3l160 160c12.5 12.5 32.8 12.5 45.3 0s12.5-32.8 0-45.3L109.3 288 480 288c17.7 0 32-14.3 32-32s-14.3-32-32-32l-370.7 0 105.4-105.4c12.5-12.5 12.5-32.8 0-45.3s-32.8-12.5-45.3 0l-160 160z'],
+  martelo: [576, 'M169.6 153.4l-18.7-18.7c-12.5-12.5-12.5-32.8 0-45.3L265.6-25.4c12.5-12.5 32.8-12.5 45.3 0L329.6-6.6c12.5 12.5 12.5 32.8 0 45.3L214.9 153.4c-12.5 12.5-32.8 12.5-45.3 0zM276 211.7l-31.4-31.4 112-112 119.4 119.4-112 112-31.4-31.4-232 232c-15.6 15.6-40.9 15.6-56.6 0s-15.6-40.9 0-56.6l232-232zM390.9 374.6c-12.5-12.5-12.5-32.8 0-45.3L505.6 214.6c12.5-12.5 32.8-12.5 45.3 0l18.7 18.7c12.5 12.5 12.5 32.8 0 45.3L454.9 393.4c-12.5 12.5-32.8 12.5-45.3 0l-18.7-18.7z'],
+  celular: [384, 'M16 64C16 28.7 44.7 0 80 0L304 0c35.3 0 64 28.7 64 64l0 384c0 35.3-28.7 64-64 64L80 512c-35.3 0-64-28.7-64-64L16 64zm64 0l0 304 224 0 0-304-224 0zM192 472c17.7 0 32-14.3 32-32s-14.3-32-32-32-32 14.3-32 32 14.3 32 32 32z'],
+  imprime: [512, 'M64 64C64 28.7 92.7 0 128 0L341.5 0c17 0 33.3 6.7 45.3 18.7l42.5 42.5c12 12 18.7 28.3 18.7 45.3l0 37.5-384 0 0-80zM0 256c0-35.3 28.7-64 64-64l384 0c35.3 0 64 28.7 64 64l0 96c0 17.7-14.3 32-32 32l-32 0 0 64c0 35.3-28.7 64-64 64l-256 0c-35.3 0-64-28.7-64-64l0-64-32 0c-17.7 0-32-14.3-32-32l0-96zM128 416l0 32 256 0 0-96-256 0 0 64zM456 272a24 24 0 1 0 -48 0 24 24 0 1 0 48 0z'],
+  exporta: [576, 'M96.5 0c-35.3 0-64 28.7-64 64l0 384c0 35.3 28.7 64 64 64l256 0c35.3 0 64-28.7 64-64l0-96 78.1 0-31 31c-9.4 9.4-9.4 24.6 0 33.9s24.6 9.4 33.9 0l72-72c9.4-9.4 9.4-24.6 0-33.9l-72-72c-9.4-9.4-24.6-9.4-33.9 0s-9.4 24.6 0 33.9l31 31-78.1 0 0-133.5c0-17-6.7-33.3-18.7-45.3L291.2 18.7C279.2 6.7 263 0 246 0L96.5 0zM358 176l-93.5 0c-13.3 0-24-10.7-24-24L240.5 58.5 358 176zM224.5 328c0-13.3 10.7-24 24-24l104 0 0 48-104 0c-13.3 0-24-10.7-24-24z'],
+  importa: [384, 'M64 0C28.7 0 0 28.7 0 64l0 240 182.1 0-31-31c-9.4-9.4-9.4-24.6 0-33.9s24.6-9.4 33.9 0l72 72c9.4 9.4 9.4 24.6 0 33.9l-72 72c-9.4 9.4-24.6 9.4-33.9 0s-9.4-24.6 0-33.9l31-31-182.1 0 0 96c0 35.3 28.7 64 64 64l256 0c35.3 0 64-28.7 64-64l0-277.5c0-17-6.7-33.3-18.7-45.3L258.7 18.7C246.7 6.7 230.5 0 213.5 0L64 0zM325.5 176L232 176c-13.3 0-24-10.7-24-24L208 58.5 325.5 176z'],
+  dia: [448, 'M128 0c17.7 0 32 14.3 32 32l0 32 128 0 0-32c0-17.7 14.3-32 32-32s32 14.3 32 32l0 32 32 0c35.3 0 64 28.7 64 64l0 288c0 35.3-28.7 64-64 64L64 480c-35.3 0-64-28.7-64-64L0 128C0 92.7 28.7 64 64 64l32 0 0-32c0-17.7 14.3-32 32-32zm0 256c-17.7 0-32 14.3-32 32l0 64c0 17.7 14.3 32 32 32l64 0c17.7 0 32-14.3 32-32l0-64c0-17.7-14.3-32-32-32l-64 0z'],
+  lixo: [448, 'M136.7 5.9L128 32 32 32C14.3 32 0 46.3 0 64S14.3 96 32 96l384 0c17.7 0 32-14.3 32-32s-14.3-32-32-32l-96 0-8.7-26.1C306.9-7.2 294.7-16 280.9-16L167.1-16c-13.8 0-26 8.8-30.4 21.9zM416 144L32 144 53.1 467.1C54.7 492.4 75.7 512 101 512L347 512c25.3 0 46.3-19.6 47.9-44.9L416 144z'],
+  mais: [448, 'M256 64c0-17.7-14.3-32-32-32s-32 14.3-32 32l0 160-160 0c-17.7 0-32 14.3-32 32s14.3 32 32 32l160 0 0 160c0 17.7 14.3 32 32 32s32-14.3 32-32l0-160 160 0c17.7 0 32-14.3 32-32s-14.3-32-32-32l-160 0 0-160z'],
+  pauta: [384, 'M311.4 32l8.6 0c35.3 0 64 28.7 64 64l0 352c0 35.3-28.7 64-64 64L64 512c-35.3 0-64-28.7-64-64L0 96C0 60.7 28.7 32 64 32l8.6 0C83.6 12.9 104.3 0 128 0L256 0c23.7 0 44.4 12.9 55.4 32zM248 112c13.3 0 24-10.7 24-24s-10.7-24-24-24L136 64c-13.3 0-24 10.7-24 24s10.7 24 24 24l112 0zM128 256a32 32 0 1 0 -64 0 32 32 0 1 0 64 0zm32 0c0 13.3 10.7 24 24 24l112 0c13.3 0 24-10.7 24-24s-10.7-24-24-24l-112 0c-13.3 0-24 10.7-24 24zm0 128c0 13.3 10.7 24 24 24l112 0c13.3 0 24-10.7 24-24s-10.7-24-24-24l-112 0c-13.3 0-24 10.7-24 24zM96 416a32 32 0 1 0 0-64 32 32 0 1 0 0 64z'],
+  certo: [448, 'M434.8 70.1c14.3 10.4 17.5 30.4 7.1 44.7l-256 352c-5.5 7.6-14 12.3-23.4 13.1s-18.5-2.7-25.1-9.3l-128-128c-12.5-12.5-12.5-32.8 0-45.3s32.8-12.5 45.3 0l101.5 101.5 234-321.7c10.4-14.3 30.4-17.5 44.7-7.1z'],
+  desfaz: [512, 'M24 192l144 0c9.7 0 18.5-5.8 22.2-14.8s1.7-19.3-5.2-26.2l-46.7-46.7c75.3-58.6 184.3-53.3 253.5 15.9 75 75 75 196.5 0 271.5s-196.5 75-271.5 0c-10.2-10.2-19-21.3-26.4-33-9.5-14.9-29.3-19.3-44.2-9.8s-19.3 29.3-9.8 44.2C49.7 408.7 61.4 423.5 75 437 175 537 337 537 437 437S537 175 437 75C342.8-19.3 193.3-24.7 92.7 58.8L41 7C34.1 .2 23.8-1.9 14.8 1.8S0 14.3 0 24L0 168c0 13.3 10.7 24 24 24z'],
+  'sem-dono': [576, 'M41-24.9c-9.4-9.4-24.6-9.4-33.9 0S-2.3-.3 7 9.1l528 528c9.4 9.4 24.6 9.4 33.9 0s9.4-24.6 0-33.9L311.5 245.7c55-10.9 96.5-59.5 96.5-117.7 0-66.3-53.7-120-120-120-58.2 0-106.8 41.5-117.7 96.5L41-24.9zM235.6 305.4C147.9 316.6 80 391.5 80 482.3 80 498.7 93.3 512 109.7 512l332.5 0-206.6-206.6z'],
+  anda: [448, 'M91.2 36.9c-12.4-6.8-27.4-6.5-39.6 .7S32 57.9 32 72l0 368c0 14.1 7.5 27.2 19.6 34.4s27.2 7.5 39.6 .7l336-184c12.8-7 20.8-20.5 20.8-35.1s-8-28.1-20.8-35.1l-336-184z'],
+  pausa: [384, 'M48 32C21.5 32 0 53.5 0 80L0 432c0 26.5 21.5 48 48 48l64 0c26.5 0 48-21.5 48-48l0-352c0-26.5-21.5-48-48-48L48 32zm224 0c-26.5 0-48 21.5-48 48l0 352c0 26.5 21.5 48 48 48l64 0c26.5 0 48-21.5 48-48l0-352c0-26.5-21.5-48-48-48l-64 0z'],
+  fora: [512, 'M367.2 412.5L99.5 144.8c-22.4 31.4-35.5 69.8-35.5 111.2 0 106 86 192 192 192 41.5 0 79.9-13.1 111.2-35.5zm45.3-45.3c22.4-31.4 35.5-69.8 35.5-111.2 0-106-86-192-192-192-41.5 0-79.9 13.1-111.2 35.5L412.5 367.2zM0 256a256 256 0 1 1 512 0 256 256 0 1 1 -512 0z'],
+  pare: [512, 'M256 512a256 256 0 1 0 0-512 256 256 0 1 0 0 512zM192 160l128 0c17.7 0 32 14.3 32 32l0 128c0 17.7-14.3 32-32 32l-128 0c-17.7 0-32-14.3-32-32l0-128c0-17.7 14.3-32 32-32z'],
+  tranca: [384, 'M128 96l0 64 128 0 0-64c0-35.3-28.7-64-64-64s-64 28.7-64 64zM64 160l0-64C64 25.3 121.3-32 192-32S320 25.3 320 96l0 64c35.3 0 64 28.7 64 64l0 224c0 35.3-28.7 64-64 64L64 512c-35.3 0-64-28.7-64-64L0 224c0-35.3 28.7-64 64-64z'],
+  aberto: [576, 'M384 96c0-35.3 28.7-64 64-64s64 28.7 64 64l0 32c0 17.7 14.3 32 32 32s32-14.3 32-32l0-32c0-70.7-57.3-128-128-128S320 25.3 320 96l0 64-160 0c-35.3 0-64 28.7-64 64l0 224c0 35.3 28.7 64 64 64l256 0c35.3 0 64-28.7 64-64l0-224c0-35.3-28.7-64-64-64l-32 0 0-64z'],
+  ampulheta: [384, 'M32 0C14.3 0 0 14.3 0 32S14.3 64 32 64l0 11c0 42.4 16.9 83.1 46.9 113.1l67.9 67.9-67.9 67.9C48.9 353.9 32 394.6 32 437l0 11c-17.7 0-32 14.3-32 32s14.3 32 32 32l320 0c17.7 0 32-14.3 32-32s-14.3-32-32-32l0-11c0-42.4-16.9-83.1-46.9-113.1l-67.9-67.9 67.9-67.9c30-30 46.9-70.7 46.9-113.1l0-11c17.7 0 32-14.3 32-32S369.7 0 352 0L32 0zM96 75l0-11 192 0 0 11c0 19-5.6 37.4-16 53L112 128c-10.3-15.6-16-34-16-53zm16 309c3.5-5.3 7.6-10.3 12.1-14.9l67.9-67.9 67.9 67.9c4.6 4.6 8.6 9.6 12.2 14.9L112 384z'],
+  aqui: [384, 'M0 188.6C0 84.4 86 0 192 0S384 84.4 384 188.6c0 119.3-120.2 262.3-170.4 316.8-11.8 12.8-31.5 12.8-43.3 0-50.2-54.5-170.4-197.5-170.4-316.8zM192 256a64 64 0 1 0 0-128 64 64 0 1 0 0 128z'],
+  venceu: [448, 'M128 0c17.7 0 32 14.3 32 32l0 32 128 0 0-32c0-17.7 14.3-32 32-32s32 14.3 32 32l0 32 32 0c35.3 0 64 28.7 64 64l0 288c0 35.3-28.7 64-64 64L64 480c-35.3 0-64-28.7-64-64L0 128C0 92.7 28.7 64 64 64l32 0 0-32c0-17.7 14.3-32 32-32zM291.9 220.1c-9.4-9.4-24.6-9.4-33.9 0l-33.9 33.9-33.9-33.9c-9.4-9.4-24.6-9.4-33.9 0s-9.4 24.6 0 33.9l33.9 33.9-33.9 33.9c-9.4 9.4-9.4 24.6 0 33.9s24.6 9.4 33.9 0l33.9-33.9 33.9 33.9c9.4 9.4 24.6 9.4 33.9 0s9.4-24.6 0-33.9l-33.9-33.9 33.9-33.9c9.4-9.4 9.4-24.6 0-33.9z'],
+  meio: [512, 'M448 256c0-106-86-192-192-192l0 384c106 0 192-86 192-192zM0 256a256 256 0 1 1 512 0 256 256 0 1 1 -512 0z'],
+  regua: [576, 'M209.1 516.2c-18.7 18.7-49.1 18.7-67.9 0L28.1 403.1c-18.7-18.7-18.7-49.1 0-67.9l17-17 73.5 73.5c9.4 9.4 24.6 9.4 33.9 0s9.4-24.6 0-33.9l-73.5-73.5 33.9-33.9 50.9 50.9c9.4 9.4 24.6 9.4 33.9 0s9.4-24.6 0-33.9l-50.9-50.9 33.9-33.9 73.5 73.5c9.4 9.4 24.6 9.4 33.9 0s9.4-24.6 0-33.9l-73.5-73.5 33.9-33.9 50.9 50.9c9.4 9.4 24.6 9.4 33.9 0s9.4-24.6 0-33.9l-50.9-50.9 33.9-33.9 73.5 73.5c9.4 9.4 24.6 9.4 33.9 0s9.4-24.6 0-33.9l-73.5-73.5 17-17c18.7-18.7 49.1-18.7 67.9 0L548.5 108.9c18.7 18.7 18.7 49.1 0 67.9L209.1 516.2z'],
+  sino: [448, 'M224 0c-17.7 0-32 14.3-32 32l0 3.2C119 50 64 114.6 64 192l0 21.7c0 48.1-16.4 94.8-46.4 132.4L7.8 358.3C2.7 364.6 0 372.4 0 380.5 0 400.1 15.9 416 35.5 416l376.9 0c19.6 0 35.5-15.9 35.5-35.5 0-8.1-2.7-15.9-7.8-22.2l-9.8-12.2C400.4 308.5 384 261.8 384 213.7l0-21.7c0-77.4-55-142-128-156.8l0-3.2c0-17.7-14.3-32-32-32zM162 464c7.1 27.6 32.2 48 62 48s54.9-20.4 62-48l-124 0z'],
+  conversas: [576, 'M384 144c0 97.2-86 176-192 176-26.7 0-52.1-5-75.2-14L35.2 349.2c-9.3 4.9-20.7 3.2-28.2-4.2s-9.2-18.9-4.2-28.2l35.6-67.2C14.3 220.2 0 183.6 0 144 0 46.8 86-32 192-32S384 46.8 384 144zm0 368c-94.1 0-172.4-62.1-188.8-144 120-1.5 224.3-86.9 235.8-202.7 83.3 19.2 145 88.3 145 170.7 0 39.6-14.3 76.2-38.4 105.6l35.6 67.2c4.9 9.3 3.2 20.7-4.2 28.2s-18.9 9.2-28.2 4.2L459.2 498c-23.1 9-48.5 14-75.2 14z'],
+  conversa: [512, 'M512 240c0 132.5-114.6 240-256 240-37.1 0-72.3-7.4-104.1-20.7L33.5 510.1c-9.4 4-20.2 1.7-27.1-5.8S-2 485.8 2.8 476.8l48.8-92.2C19.2 344.3 0 294.3 0 240 0 107.5 114.6 0 256 0S512 107.5 512 240z'],
+};
+const icone = n => h('svg:svg', { class: 'ico', viewBox: `0 0 ${ICONES[n][0]} 512`, 'aria-hidden': 'true', focusable: 'false' }, h('svg:path', { d: ICONES[n][1] }));
 const opcoes = (lista, atual) => lista.map(([v, r]) => h('option', { value: v, selected: String(v) === String(atual ?? '') }, r));
 const fonteDe = f => /^\d/.test(f) ? `estudo, seção ${f}` : /^plano/.test(f) ? f.replace('plano', 'plano de negócios') : `estudo, ${f}`;
 const doisD = n => String(n).padStart(2, '0');
@@ -133,7 +181,7 @@ const escondeRecado = () => { clearTimeout(relogioRecado); $('#recado').classNam
 const contaRecado = () => { clearTimeout(relogioRecado); relogioRecado = setTimeout(escondeRecado, $('#recado button') ? 10000 : 5000); };
 function recado(s, desfaz) {
   const el = $('#recado');
-  el.replaceChildren(h('span', {}, s), ...(desfaz ? [h('button', { type: 'button', onclick: () => { escondeRecado(); desfaz(); } }, 'Desfazer')] : []));
+  el.replaceChildren(h('span', {}, s), ...(desfaz ? [h('button', { ico: 'desfaz', type: 'button', onclick: () => { escondeRecado(); desfaz(); } }, 'Desfazer')] : []));
   el.className = 'visivel'; contaRecado();
 }
 
@@ -444,7 +492,11 @@ function quotas(m) { const q = P.quotas; return m == null || m < q.carencia ? 0 
 
 /* ---------------------------------------------------------------- pedaços da tela */
 // Com id, o próprio selo abre a explicação: um "?" em cada linha de tarefa pesaria na tela.
-const selo = (classe, texto, id, chave) => { const d = id && dica(id, texto, chave, `selo ${classe} aj`, texto); return d ? h('span', { class: 'com-dica' }, d) : h('span', { class: `selo ${classe}` }, texto); };
+const ICOSELO = { 'sem-dono': 'sem-dono', andando: 'anda', parado: 'pausa', fora: 'fora', 'dec-para': 'pare', 'dec-segue': 'certo', trava: 'tranca', espera: 'ampulheta', liberada: 'aberto',
+  'et-atual': 'aqui', 'et-passou': 'certo', 'et-parou': 'pare', 'et-futura': 'relogio', 'ver-venceu': 'venceu', 'ver-segue': 'certo', 'ver-cinza': 'meio', 'ver-para': 'pare', 'ver-falta': 'regua',
+  'regra-espera': 'ampulheta', 'regra-ok': 'certo', 'regra-disparou': 'sino', 'regra-liberou': 'aberto', reuniao: 'conversas', assunto: 'conversa' };
+const selo = (classe, texto, id, chave) => { const i = ICOSELO[chave?.slice(5)], dentro = i ? [icone(i), texto] : texto, d = id && dica(id, texto, chave, `selo ${classe} aj`, dentro);
+  return d ? h('span', { class: 'com-dica' }, d) : h('span', { class: `selo ${classe}` }, dentro); };
 // Botão com um "?" ao lado, os dois num só bloco, para a ajuda abrir junto dele.
 const comAjuda = (el, id, chave) => { const d = dica(id, el.textContent, chave); return d ? h('span', { class: `com-dica${el.matches('.so-tela') ? ' so-tela' : ''}` }, el, d) : el; };
 const barra = (v, max, classe = '') => h('span', { class: `barra ${classe}` }, h('i', { est: { width: `${Math.max(0, Math.min(100, max ? v / max * 100 : 0))}%` } }));
@@ -761,7 +813,7 @@ function pauta(cal, hojeIso) {
 }
 
 /* ---------------------------------------------------------------- telas */
-const TELAS = [['agora', 'Agora'], ['etapas', 'Etapas'], ['testes', 'Testes'], ['dinheiro', 'Dinheiro'], ['operacao', 'Operação'], ['riscos', 'Riscos'], ['socios', 'Sócios'], ['diario', 'Diário']];
+const TELAS = [['agora', 'Agora', 'casa'], ['etapas', 'Etapas', 'etapas'], ['testes', 'Testes', 'frasco'], ['dinheiro', 'Dinheiro', 'moedas'], ['operacao', 'Operação', 'engrenagens'], ['riscos', 'Riscos', 'alerta'], ['socios', 'Sócios', 'pessoas'], ['diario', 'Diário', 'livro']];
 const rotMes = s => { const [a, m] = s.split('-'); return `${MESES[m - 1]} ${a}`; };
 
 // Quem vigia: a escolha feita na tela Riscos ou, depois da tarefa de nomear, a sugestão que ficou.
@@ -794,9 +846,9 @@ function telaAgora(cal) {
   const avisos = [
     livres > 0 && h('div', { class: 'aviso-linha livre', id: 'aviso-livre' }, h('p', {}, `${plural(livres, 'tarefa sua foi liberada', 'tarefas suas foram liberadas')}: a tarefa que ${livres === 1 ? 'ela esperava' : 'elas esperavam'} foi concluída.`)),
     faltam > 0 && h('div', { class: 'aviso-linha falta-dono' }, h('p', {}, `Falta definir o responsável de ${plural(faltam, 'tarefa', 'tarefas')} desta etapa.`),
-      comAjuda(h('button', { type: 'button', id: 't-resp-agora', onclick: () => abreResponsaveis(e.id, 't-resp-agora', '#h-lista') }, 'Escolher responsáveis'), 'b-resp-agora', 'b-resp')),
+      comAjuda(h('button', { ico: 'escolhe', type: 'button', id: 't-resp-agora', onclick: () => abreResponsaveis(e.id, 't-resp-agora', '#h-lista') }, 'Escolher responsáveis'), 'b-resp-agora', 'b-resp')),
     ritmo?.atras && h('div', { class: 'aviso-linha', id: 'aviso-horas' }, h('p', {}, `Pelo que foi lançado, suas horas no trimestre são ${num(ritmo.feitas)} de ${num(ritmo.meta)} h. Faltam ${num(ritmo.falta)} h até ${dataCurta(ritmo.fim)}.`),
-      h('button', { type: 'button', id: 't-horas-agora', onclick: () => abreHoras(hoje().slice(0, 7)) }, 'Lançar horas do mês')),
+      h('button', { ico: 'relogio', type: 'button', id: 't-horas-agora', onclick: () => abreHoras(hoje().slice(0, 7)) }, 'Lançar horas do mês')),
   ].filter(Boolean);
   // Cada "ver mais" abre a lista aqui mesmo: em Etapas entrariam outras etapas, e o número do botão não bateria com o da lista.
   // Ao recolher, a tela vai até o botão: as linhas que somem ficavam acima dele, e ele sairia da vista.
@@ -816,7 +868,7 @@ function telaAgora(cal) {
   return [
     h('section', { class: 'faixa heroi' }, h('div', { class: 'miolo' },
       h('div', { class: 'abertura' }, h('div', {}, h('h1', {}, titulo), h('p', {}, frase), prox && h('p', { id: 'prox-reuniao' }, `Próxima reunião: ${quandoReuniao(prox, hoje())}.`), w && avisoEspera(w), h('span', { class: 'par' }, botaoPauta('t-pauta', 'texto'), botaoAssunto('t-assunto', 'texto'))),
-        !A.config.inicio?.v ? comAjuda(h('button', { class: 'cheio', type: 'button', id: 't-inicio', onclick: abreInicio }, 'Definir a data de início'), 'b-inicio-agora', 'b-inicio')
+        !A.config.inicio?.v ? comAjuda(h('button', { ico: 'dia', class: 'cheio', type: 'button', id: 't-inicio', onclick: abreInicio }, 'Definir a data de início'), 'b-inicio-agora', 'b-inicio')
           : tarde.length ? h('button', { class: 'alerta', type: 'button', onclick: () => { filtro.sit = 'atrasadas'; filtro.texto = filtro.quem = ''; vai('etapas'); } }, `${plural(tarde.length, 'tarefa atrasada', 'tarefas atrasadas')}${!minhas ? '' : minhas === tarde.length ? ' com você' : `, ${minhas} com você`}`) : null, imagem('mascote')),
       trilho(cal, caminho), (caminho || cal.lancado) && [cabeca('h2', 'Depois do lançamento', 's-meses'), trilhoMeses(cal)],
       estreito() && h('button', { class: 'texto', type: 'button', id: 't-caminho', 'aria-expanded': String(caminho), onclick: () => { if (!abertos.delete('caminho')) abertos.add('caminho'); desenha(); } }, caminho ? 'Mostrar só a etapa atual' : 'Ver todas as etapas'))),
@@ -838,9 +890,9 @@ function telaAgora(cal) {
           novo.lista.length > 8 && h('button', { class: 'texto', type: 'button', onclick: () => vai('diario') }, `São ${novo.lista.length} mudanças: ver no Diário`)),
         h('section', {}, e.decisao ? cabeca('h2', cond.length ? `Para passar: ${ok} de ${cond.length}` : 'Para passar', 's-passar') : cabeca('h2', 'Regras da operação', 's-regras'),
           e.decisao ? [!cond.length && h('p', {}, tarefa(e.decisao).como), h('ul', { class: 'conds' }, cond.map(x => h('li', { class: x.estado }, h('button', { type: 'button', onclick: x.abre }, x.nome), h('span', {}, dizCond(x))))),
-            comAjuda(h('button', { class: 'cheio', type: 'button', id: 't-decisao', onclick: () => abreTarefa(e.decisao) }, 'Registrar a decisão'), 'b-decisao', 'b-decisao')]
+            comAjuda(h('button', { ico: 'martelo', class: 'cheio', type: 'button', id: 't-decisao', onclick: () => abreTarefa(e.decisao) }, 'Registrar a decisão'), 'b-decisao', 'b-decisao')]
             : listaRegras(true)),
-        h('section', {}, cabeca('h2', 'Dinheiro dos sócios em risco', 's-risco'), medidorTeto(cal), h('button', { type: 'button', id: 't-gasto', onclick: () => abreGasto() }, 'Lançar gasto ou aporte')),
+        h('section', {}, cabeca('h2', 'Dinheiro dos sócios em risco', 's-risco'), medidorTeto(cal), h('button', { ico: 'recibo', type: 'button', id: 't-gasto', onclick: () => abreGasto() }, 'Lançar gasto ou aporte')),
         !novo.lista.length && h('section', {}, cabeca('h2', 'Últimas mudanças', 's-mudancas'), listaMudancas(mudancas(5))))),
   ];
 }
@@ -867,8 +919,8 @@ function telaEtapas(cal) {
         e.caixa ? h('div', {}, rotulo(h('h3', {}, 'Caixa'), `s-caixa-${e.id}`, 'Caixa', 's-caixa-etapa'), h('p', {}, `${reais(e.caixa)} previstos, ${reais(gastoDe(e.id))} gastos`)) : null),
       grupos.map(g => h('section', { class: 'grupo' }, h('h3', {}, g), h('ul', { class: 'tarefas' }, vis.filter(t => (t.grupo || 'Outras') === g).map(t => linhaTarefa(t, cal))))),
       !vis.length && h('p', { class: 'vazio' }, 'Tudo concluído nesta etapa.'),
-      h('div', { class: 'botoes' }, h('button', { class: 'texto', type: 'button', onclick: () => abreNova(e.id) }, 'Acrescentar uma tarefa'),
-        semDono(ts, e.id).length > 0 && comAjuda(h('button', { class: 'texto', type: 'button', id: `t-resp-${e.id}`, onclick: () => abreResponsaveis(e.id, `t-resp-${e.id}`, `#h-et-${e.id}`) }, `Escolher responsáveis (${semDono(ts, e.id).length})`), `b-resp-${e.id}`, 'b-resp')));
+      h('div', { class: 'botoes' }, h('button', { ico: 'mais', class: 'texto', type: 'button', onclick: () => abreNova(e.id) }, 'Acrescentar uma tarefa'),
+        semDono(ts, e.id).length > 0 && comAjuda(h('button', { ico: 'escolhe', class: 'texto', type: 'button', id: `t-resp-${e.id}`, onclick: () => abreResponsaveis(e.id, `t-resp-${e.id}`, `#h-et-${e.id}`) }, `Escolher responsáveis (${semDono(ts, e.id).length})`), `b-resp-${e.id}`, 'b-resp')));
   });
   return h('div', { class: 'miolo' }, cabeca('h1', 'Etapas e tarefas', 's-etapas', { id: 'h-etapas', tabindex: '-1' }),
     h('div', { class: 'filtros' },
@@ -922,7 +974,7 @@ function telaDinheiro(cal) {
   const quemPagou = x => x.tipo === 'aporte' ? '' : x.quem === EMPRESA ? 'pago pela empresa' : x.quem ? `pago por ${pessoa(x.quem)?.curto}` : semPagador(x) ? 'falta dizer quem pagou' : '';
   let ac = 0, acr = 0;
   const totAp = soc.reduce((s, p) => s + ap(p.id), 0);
-  return h('div', { class: 'miolo' }, h('div', { class: 'titulo' }, h('h1', {}, 'Dinheiro'), h('button', { class: 'cheio', type: 'button', onclick: () => abreGasto() }, 'Lançar gasto ou aporte')),
+  return h('div', { class: 'miolo' }, h('div', { class: 'titulo' }, h('h1', {}, 'Dinheiro'), h('button', { ico: 'recibo', class: 'cheio', type: 'button', onclick: () => abreGasto() }, 'Lançar gasto ou aporte')),
     h('section', { class: 'bloco' }, cabeca('h2', 'Quanto os sócios perdem se parar', 's-risco'), medidorTeto(cal)),
     h('section', { class: 'bloco' }, cabeca('h2', 'Previsto e gasto por etapa', 's-previsto'),
       h('div', { class: 'rolo' }, h('table', {}, h('thead', {}, h('tr', {}, ['Item', 'Previsto', 'Gasto', 'Diferença'].map(x => h('th', {}, x)))),
@@ -1013,7 +1065,7 @@ function telaSocios(cal) {
   const agora = new Date(), tri = Math.floor(agora.getMonth() / 3), chaves = [0, 1, 2].map(i => `${agora.getFullYear()}-${doisD(tri * 3 + i + 1)}`), meta = P.horas.semana * 13 * P.horas.minimo;
   const horas = Object.keys(A.horas).sort().reverse(), D = P.quotas, horasDe = id => ritmoHoras(id, hoje()).feitas;
   return h('div', { class: 'miolo' }, h('div', { class: 'titulo' }, cabeca('h1', 'Sócios', 's-socios'),
-      h('div', { class: 'botoes' }, h('button', { type: 'button', onclick: abreNomes }, P.pessoas.some(p => nomeDado(p.id)) ? 'Mudar nomes' : 'Dar nomes'), h('button', { class: 'cheio', type: 'button', onclick: () => abreHoras(hoje().slice(0, 7)) }, 'Lançar horas do mês'))),
+      h('div', { class: 'botoes' }, h('button', { type: 'button', onclick: abreNomes }, P.pessoas.some(p => nomeDado(p.id)) ? 'Mudar nomes' : 'Dar nomes'), h('button', { ico: 'relogio', class: 'cheio', type: 'button', onclick: () => abreHoras(hoje().slice(0, 7)) }, 'Lançar horas do mês'))),
     h('div', { class: 'socios' }, soc.map(p => { const f = chaves.reduce((s, k) => s + (A.horas[k]?.[p.id] || 0), 0), ab = ts.filter(t => !fechada(t) && t.et === cal.atual), puxa = ab.filter(t => t.dono === p.id).length, mais = ab.filter(t => t.dono !== p.id && t.envolvidos.includes(p.id)).length;
       // O toque abre a etapa contada, com o filtro da pessoa. Sem nada a contar, a linha é só texto: não há o que abrir.
       const ver = quem => { filtro.quem = quem; filtro.sit = 'abertas'; filtro.texto = ''; abertos.add(cal.atual); abertos.delete(`-${cal.atual}`); vai('etapas', `#h-et-${cal.atual}`); };
@@ -1035,9 +1087,9 @@ function telaSocios(cal) {
 }
 
 // A pauta não é uma nona aba: abre por botão, tem só texto na lista (para o papel) e os botões ficam fora dela.
-const botaoAssunto = (id, classe) => h('button', { class: classe, type: 'button', id, onclick: () => abreAssunto() }, 'Acrescentar assunto à pauta');
+const botaoAssunto = (id, classe) => h('button', { ico: 'mais', class: classe, type: 'button', id, onclick: () => abreAssunto() }, 'Acrescentar assunto à pauta');
 const botaoPauta = (id, classe) => { const n = assuntos().filter(x => !ehData(x.tratado)).length;
-  return h('button', { class: classe, type: 'button', id, onclick: () => vai('pauta', '#h-pauta') }, n ? `Pauta da reunião (${plural(n, 'assunto', 'assuntos')})` : 'Pauta da reunião'); };
+  return h('button', { ico: 'pauta', class: classe, type: 'button', id, onclick: () => vai('pauta', '#h-pauta') }, n ? `Pauta da reunião (${plural(n, 'assunto', 'assuntos')})` : 'Pauta da reunião'); };
 // Voltar devolve o foco ao botão que abriu a pauta.
 function voltaDaPauta() {
   const para = veio || 'diario';
@@ -1068,9 +1120,9 @@ function telaPauta(cal) {
         : 'Nenhuma reunião registrada. A pauta mostra os últimos 7 dias.'),
       x.proxima && h('p', { id: 'pauta-proxima' }, `Próxima reunião: ${quandoReuniao(x.proxima, x.hoje)}.`),
       h('p', { class: 'so-tela cuidado' }, 'A folha tem dados do plano: guarde com cuidado e não mande por mensagem.'),
-      h('div', { class: 'botoes so-tela' }, h('button', { class: 'cheio', type: 'button', id: 't-imprimir', onclick: () => window.print() }, 'Imprimir'),
-        h('button', { type: 'button', id: 't-proxima', onclick: abreProxima }, x.proxima ? 'Mudar a próxima reunião' : 'Marcar a próxima reunião'),
-        h('button', { type: 'button', id: 't-voltar', onclick: voltaDaPauta }, 'Voltar'))),
+      h('div', { class: 'botoes so-tela' }, h('button', { ico: 'imprime', class: 'cheio', type: 'button', id: 't-imprimir', onclick: () => window.print() }, 'Imprimir'),
+        h('button', { ico: 'dia', type: 'button', id: 't-proxima', onclick: abreProxima }, x.proxima ? 'Mudar a próxima reunião' : 'Marcar a próxima reunião'),
+        h('button', { ico: 'volta', type: 'button', id: 't-voltar', onclick: voltaDaPauta }, 'Voltar'))),
     parte(x.ref ? 'Concluído desde a última reunião' : 'Concluído nos últimos 7 dias', 'feito', nada ? vazio(`Nada concluído ${desdeQuando}.`) : [
       sub('Tarefas', f.tarefas.map(t => item(t.titulo, t.decide ? 'Todos os sócios' : t.dono ? `Responsável: ${nomes([t.dono])}` : 'Sem responsável', t.data && `Feito em ${dataCurta(t.data)}`))),
       sub('Decisões anotadas', f.decisoes.map(decisao)),
@@ -1093,7 +1145,7 @@ function telaPauta(cal) {
       d.riscos.map(r => item(`Risco: ${r.nome} (${r.estado === 'atencao' ? 'atenção' : 'disparou'})`, r.regra)),
       d.semConferir > 0 && item(`${plural(d.semConferir, 'risco está', 'riscos estão')} sem conferência nos últimos 30 dias.`),
       d.semDono > 0 && item(`Falta definir o responsável de ${plural(d.semDono, 'tarefa', 'tarefas')} desta etapa.`)),
-      d.semDono > 0 && comAjuda(h('button', { class: 'so-tela', type: 'button', id: 't-resp-pauta', onclick: () => abreResponsaveis(c.et, 't-resp-pauta', '#h-pauta-decidir') }, 'Escolher responsáveis'), 'b-resp-pauta', 'b-resp')),
+      d.semDono > 0 && comAjuda(h('button', { ico: 'escolhe', class: 'so-tela', type: 'button', id: 't-resp-pauta', onclick: () => abreResponsaveis(c.et, 't-resp-pauta', '#h-pauta-decidir') }, 'Escolher responsáveis'), 'b-resp-pauta', 'b-resp')),
     parte('Dinheiro', 'dinheiro',
       h('p', {}, `${$$.rot}: ${reais($$.perda)}, de um teto de ${reais($$.teto)}.`),
       $$.falta.length > 0 && h('p', {}, `Sem lançamento, contado pelo previsto: ${$$.falta.map(y => `${y.nome} (${plural(y.falta, 'item', 'itens')})`).join(', ')}.`),
@@ -1102,27 +1154,27 @@ function telaPauta(cal) {
       $$.semRecibo > 0 && h('p', {}, `${plural($$.semRecibo, 'lançamento', 'lançamentos')} sem recibo.`),
       sub('Pago do próprio bolso, a acertar', $$.bolso.map(b => item(`${nomes([b.id])}: ${reais(b.valor)}`)))),
     parte('Assuntos dos sócios', 'assuntos', x.assuntos.length ? h('ul', { class: 'assuntos' }, x.assuntos.map(assunto)) : vazio('Nenhum assunto proposto. Qualquer sócio pode acrescentar um, antes ou durante a reunião.'),
-      comAjuda(h('button', { class: 'so-tela', type: 'button', id: 't-assunto-pauta', onclick: () => abreAssunto() }, 'Acrescentar assunto'), 'b-assunto-pauta', 'b-assunto')),
+      comAjuda(h('button', { ico: 'mais', class: 'so-tela', type: 'button', id: 't-assunto-pauta', onclick: () => abreAssunto() }, 'Acrescentar assunto'), 'b-assunto-pauta', 'b-assunto')),
     parte('Decisões desta reunião', 'hoje', x.hojeDecisoes.length ? h('ul', {}, x.hojeDecisoes.map(decisao)) : vazio('Nenhuma decisão anotada hoje.'),
-      h('div', { class: 'botoes so-tela' }, h('button', { type: 'button', id: 't-decisao-pauta', onclick: () => abreDecisao() }, 'Anotar uma decisão'),
-        comAjuda(h('button', { class: 'cheio', type: 'button', id: 't-reuniao', onclick: () => abreReuniao(x.registro) }, x.registro ? 'Mudar o registro da reunião' : 'Registrar a reunião'), 'b-reuniao', 'b-reuniao'))));
+      h('div', { class: 'botoes so-tela' }, h('button', { ico: 'anota', type: 'button', id: 't-decisao-pauta', onclick: () => abreDecisao() }, 'Anotar uma decisão'),
+        comAjuda(h('button', { ico: 'conversas', class: 'cheio', type: 'button', id: 't-reuniao', onclick: () => abreReuniao(x.registro) }, x.registro ? 'Mudar o registro da reunião' : 'Registrar a reunião'), 'b-reuniao', 'b-reuniao'))));
 }
 
 function telaDiario() {
   // Decisão com data estragada continua na lista, no fim, para dar para corrigir ou apagar.
   const quando = x => ehData(x.data) ? x.data : '', d = vivos('diario').sort((a, b) => quando(a) < quando(b) ? 1 : -1);
-  return h('div', { class: 'miolo' }, h('div', { class: 'titulo' }, h('h1', {}, 'Diário'), h('div', { class: 'botoes' }, botaoPauta('t-pauta-diario'), h('button', { class: 'cheio', type: 'button', onclick: () => abreDecisao() }, 'Anotar uma decisão'))),
+  return h('div', { class: 'miolo' }, h('div', { class: 'titulo' }, h('h1', {}, 'Diário'), h('div', { class: 'botoes' }, botaoPauta('t-pauta-diario'), h('button', { ico: 'anota', class: 'cheio', type: 'button', onclick: () => abreDecisao() }, 'Anotar uma decisão'))),
     h('section', { class: 'bloco' }, cabeca('h2', 'Decisões', 's-decisoes'), d.length ? h('ul', { class: 'decisoes' }, d.map(x => h('li', {}, h('small', {}, ehData(x.data) ? dataCurta(x.data) : 'sem data'), h('div', {}, ehReuniao(x) ? selo('reuniao', 'Reunião', `selo-reu-${x.id}`, 'selo-reuniao') : ehAssunto(x) && selo('reuniao', 'Assunto', `selo-as-${x.id}`, 'selo-assunto'), h('p', {}, x.texto),
       ehReuniao(x) ? h('small', {}, lista(x.quem) ? `presentes: ${nomes(x.quem)}` : 'presença não anotada')
         : ehAssunto(x) ? [h('small', {}, `${pessoa(x.de) ? `proposto por ${nomes([x.de])}` : 'proposto'} · ${ehData(x.tratado) ? `tratado em ${dataCurta(x.tratado)}` : 'na pauta da reunião'}`), ehData(x.tratado) && x.nota && typeof x.nota === 'string' && h('small', {}, `Ficou resolvido: ${x.nota}`), tarefaDoAssunto(x) && h('small', {}, `Virou tarefa: ${tarefaDoAssunto(x).titulo}`)]
         : lista(x.quem) && h('small', {}, nomes(x.quem))), h('button', { class: 'texto', type: 'button', id: `muda-${x.id}`, onclick: () => ehReuniao(x) ? abreReuniao(x) : ehAssunto(x) ? abreAssunto(x) : abreDecisao(x) }, 'Mudar')))) : h('p', { class: 'vazio' }, 'Nenhuma decisão anotada. As decisões de etapa entram aqui sozinhas.')),
     h('section', { class: 'bloco' }, cabeca('h2', 'Mudanças recentes', 's-mudancas'), listaMudancas(mudancas(30))),
     h('section', { class: 'bloco ajustes' }, cabeca('h2', 'Ajustes', 's-ajustes'),
-      h('p', {}, comAjuda(h('button', { type: 'button', id: 't-inicio-ajustes', onclick: abreInicio }, 'Data de início'), 'b-inicio', 'b-inicio'), h('button', { type: 'button', onclick: abreQuem }, 'Quem está usando'),
-        comAjuda(h('button', { type: 'button', id: 't-exporta', onclick: exporta }, 'Exportar o andamento'), 'b-exporta', 'b-exporta'),
-        comAjuda(h('label', { class: 'botao' }, 'Importar um andamento', h('input', { id: 'importa', type: 'file', accept: '.json,application/json', onchange: importa })), 'b-importa', 'b-importa'),
+      h('p', {}, comAjuda(h('button', { ico: 'dia', type: 'button', id: 't-inicio-ajustes', onclick: abreInicio }, 'Data de início'), 'b-inicio', 'b-inicio'), h('button', { ico: 'pessoa', type: 'button', onclick: abreQuem }, 'Quem está usando'),
+        comAjuda(h('button', { ico: 'exporta', type: 'button', id: 't-exporta', onclick: exporta }, 'Exportar o andamento'), 'b-exporta', 'b-exporta'),
+        comAjuda(h('label', { class: 'botao', ico: 'importa' }, 'Importar um andamento', h('input', { id: 'importa', type: 'file', accept: '.json,application/json', onchange: importa })), 'b-importa', 'b-importa'),
         botaoInstala('t-instala'),
-        LOCAL ? comAjuda(h('button', { type: 'button', id: 't-apaga', onclick: apagaTudo }, 'Apagar tudo'), 'b-apaga', 'b-apaga') : h('button', { type: 'button', onclick: sai }, 'Sair')),
+        LOCAL ? comAjuda(h('button', { ico: 'lixo', type: 'button', id: 't-apaga', onclick: apagaTudo }, 'Apagar tudo'), 'b-apaga', 'b-apaga') : h('button', { ico: 'sair', type: 'button', onclick: sai }, 'Sair')),
       h('p', { class: 'vazio' }, LOCAL ? 'Versão local: o andamento fica só neste navegador. Exporte de vez em quando e importe em outro aparelho; o painel junta os dois e fica com a mudança mais recente de cada campo.'
         : 'O andamento fica no repositório privado. Cada salvamento vira um registro com data e autor.'),
       !LOCAL && h('p', {}, h('a', { id: 't-guia', href: `https://github.com/${conexao.repo}#readme`, target: '_blank', rel: 'noopener noreferrer' }, 'Guia dos sócios (abre o GitHub em outra aba)'))));
@@ -1145,10 +1197,10 @@ function abre(titulo, corpo, salvar, extra, rotulo = 'Salvar', classe = 'cheio')
   }
   d.replaceChildren(h('form', { method: 'dialog', onsubmit: ev => { ev.preventDefault(); if (!salvar || salvar(new FormData(ev.target), ev.target) !== false) d.close(); } },
     h('h2', { id: 'caixa-titulo' }, titulo), corpo,
-    h('div', { class: 'pe' }, extra, h('button', { type: 'button', onclick: () => d.close() }, salvar ? 'Cancelar' : 'Fechar'), salvar && h('button', { class: classe, type: 'submit' }, rotulo))));
+    h('div', { class: 'pe' }, extra, h('button', { type: 'button', onclick: () => d.close() }, salvar ? 'Cancelar' : 'Fechar'), salvar && h('button', { class: classe, type: 'submit', ico: rotulo === 'Salvar' && 'certo' }, rotulo))));
   if (!d.open) { d.showModal(); $('input, select, textarea', d)?.focus(); }   // no primeiro campo, e não no "?" que vem antes dele
 }
-const botaoApagar = (col, id, dito) => h('button', { class: 'texto perigo', type: 'button', onclick: () => { $('#caixa').close(); comVolta(col, id, { apagado: true }, dito); } }, 'Apagar');
+const botaoApagar = (col, id, dito) => h('button', { ico: 'lixo', class: 'texto perigo', type: 'button', onclick: () => { $('#caixa').close(); comVolta(col, id, { apagado: true }, dito); } }, 'Apagar');
 const marcas = (nome, lista, atual, chave, rot) => h('fieldset', { 'aria-labelledby': `l-${nome}` }, h('legend', {}, rotulo(h('span', { id: `l-${nome}` }, rot), nome, rot, chave)), lista.map(p => h('label', {}, h('input', { type: 'checkbox', name: nome, value: p.id, checked: atual.includes(p.id) }), p.lista)));
 
 // Responsável: um sócio. A linha de quem está escolhido some de "Quem mais participa", sem perder a marca, e volta ao trocar.
@@ -1436,9 +1488,9 @@ function desenha() {
   const corpo = DESENHOS[tela](cal), [nome, final] = P.titulo.split('.'), ajuda = bolha && $('#raiz').contains(bolha) && bolha.id;
   poeTela(
     h('header', { class: 'topo' }, h('div', { class: 'miolo' }, h('p', { class: 'marca-nome' }, imagem('simbolo'), h('strong', {}, nome, final && h('i', {}, `.${final}`)), h('span', {}, P.subtitulo)),
-      h('p', { class: 'estado' }, h('span', { id: 'situacao' }, situacao), h('button', { id: 't-quem', type: 'button', onclick: abreQuem }, pessoa(eu)?.nome || 'Quem é você?'),
-        !LOCAL && h('button', { id: 't-sair', type: 'button', onclick: sai }, 'Sair'))),
-      h('nav', { class: 'miolo', 'aria-label': 'Telas' }, TELAS.map(([a, b]) => h('a', { id: `tela-${a}`, href: `#${a}`, 'aria-current': a === tela ? 'page' : tela === 'pauta' && a === 'diario' ? 'true' : null }, b)))),
+      h('p', { class: 'estado' }, h('span', { id: 'situacao' }, situacao), h('button', { ico: 'pessoa', id: 't-quem', type: 'button', onclick: abreQuem }, pessoa(eu)?.nome || 'Quem é você?'),
+        !LOCAL && h('button', { ico: 'sair', id: 't-sair', type: 'button', onclick: sai }, 'Sair'))),
+      h('nav', { class: 'miolo', 'aria-label': 'Telas' }, TELAS.map(([a, b, c]) => h('a', { ico: c, id: `tela-${a}`, href: `#${a}`, 'aria-current': a === tela ? 'page' : tela === 'pauta' && a === 'diario' ? 'true' : null }, b)))),
     h('main', { class: `tela-${tela}` }, corpo),
     h('footer', { class: 'miolo' }, `Regras e números: ${P.fonte}.`));
   document.title = `${tela === 'pauta' ? 'Pauta da reunião · ' : ''}Painel ${P.titulo}`;   // é o nome do PDF salvo
@@ -1487,7 +1539,7 @@ const daApple = () => /iPhone|iPad|iPod/.test(navigator.userAgent) || (/Macintos
 // Celular com caneta pode se dizer aparelho de ponteiro fino: aí vale o nome do sistema.
 const deToque = () => matchMedia('(pointer: coarse)').matches || /Android/.test(navigator.userAgent) || daApple();
 const botaoInstala = id => !LOCAL && !instalado() && deToque()
-  && h('button', { type: 'button', id, class: 'instala', onclick: instala }, 'Instalar no celular');
+  && h('button', { ico: 'celular', type: 'button', id, class: 'instala', onclick: instala }, 'Instalar no celular');
 async function instala() {
   if (convite) {
     const c = convite; convite = null;   // o convite vale uma vez só
@@ -1518,7 +1570,7 @@ function entradaChave(erro) {
   } }, h('h1', {}, 'Painel'), h('p', {}, 'Os dados ficam num repositório privado do GitHub. Entre com a sua chave de acesso a ele.'), erro && h('p', { class: 'aviso', role: 'alert' }, erro),
   campo('Repositório', h('input', { name: 'repo', id: 'p-repo', required: true, autocomplete: 'off', spellcheck: 'false', placeholder: 'dono/nome', valor: guarda.ler('painel.repo') || repoDaPagina() })),
   campo('Chave de acesso', h('input', { name: 'chave', id: 'p-chave', type: 'password', required: true, autocomplete: 'off' }), 'Só vai para o GitHub e some ao fechar a aba. Guarde-a num gerenciador de senhas e cole aqui; não a salve no navegador.'),
-  h('button', { class: 'cheio', type: 'submit' }, 'Entrar')),
+  h('button', { ico: 'entrar', class: 'cheio', type: 'submit' }, 'Entrar')),
   instalar && h('p', { class: 'instalar' }, instalar, h('small', {}, 'Põe o painel na tela inicial do aparelho, com ícone próprio.')), ajudaChave()));
 }
 async function conecta() {
