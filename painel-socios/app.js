@@ -108,11 +108,13 @@ const guarda = {
 };
 
 // A aparência do painel (tema e fonte) é escolha de cada pessoa em cada aparelho: fica só no navegador, não vai para o GitHub e continua depois de Sair.
-const TEMAS = [['aparelho', 'Do aparelho'], ['claro', 'Claro'], ['escuro', 'Escuro']], COR_DO_TEMA = { claro: '#ffffff', escuro: '#0b1927' };
+// Ao abrir, quem a põe primeiro é o aparencia.js, antes do primeiro desenho da página; aqui a leitura se repete, e os valores têm de ser os mesmos de lá.
+const TEMAS = [['aparelho', 'Do aparelho'], ['claro', 'Claro'], ['escuro', 'Escuro']], COR_DO_TEMA = { claro: '#ffffff', escuro: '#0b1927' }, ESQUEMA_DO_TEMA = { claro: 'light', escuro: 'dark' };
 const temaAtual = () => { const v = guarda.ler('painel.tema', true); return TEMAS.some(x => x[0] === v) ? v : TEMAS[0][0]; };
 const poeTema = v => { const r = document.documentElement; if (!r) return; if (v === TEMAS[0][0]) delete r.dataset.tema; else r.dataset.tema = v;
-  // a cor da barra do navegador acompanha o tema escolhido; sem escolha, volta a seguir o aparelho
-  document.querySelectorAll('meta[name=theme-color]').forEach(m => { m.content = COR_DO_TEMA[v] || COR_DO_TEMA[/dark/.test(m.media) ? 'escuro' : 'claro']; }); };
+  // a cor da barra do navegador e o fundo que ele usa antes de o estilo chegar acompanham o tema escolhido; sem escolha, voltam a seguir o aparelho
+  document.querySelectorAll('meta[name=theme-color]').forEach(m => { m.content = COR_DO_TEMA[v] || COR_DO_TEMA[/dark/.test(m.media) ? 'escuro' : 'claro']; });
+  document.querySelectorAll('meta[name=color-scheme]').forEach(m => { m.content = ESQUEMA_DO_TEMA[v] || 'light dark'; }); };
 poeTema(temaAtual());
 const FONTES = [['figtree', 'Figtree'], ['lora', 'Lora'], ['josefin', 'Josefin Sans'], ['aparelho', 'Fonte do aparelho']];
 const fonteAtual = () => { const v = guarda.ler('painel.fonte', true); return FONTES.some(x => x[0] === v) ? v : FONTES[0][0]; };   // o que está guardado pode ser qualquer coisa
