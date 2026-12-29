@@ -123,6 +123,8 @@ main > .miolo.colunas > * { margin: 0; }
 .marca:hover span { border-color: var(--bom); } .s-andando .marca span { border-color: var(--acao); border-inline-start-width: 12px; } .s-parado .marca span { border-color: var(--mau); }
 .s-feito .marca span { border-color: var(--bom); background: var(--bom); box-shadow: inset 0 0 0 4px var(--fundo); }
 .decide .marca span { border-radius: 2px; transform: rotate(45deg); width: 19px; height: 19px; border-color: var(--ouro); background: var(--ouro); }
+.vota .marca span { border-radius: 2px; transform: rotate(45deg); width: 19px; height: 19px; border-color: var(--ouro); }
+.vota.s-feito .marca span { border-color: var(--ouro); background: var(--ouro); box-shadow: none; }
 .nome { min-height: 0; padding: 8px 0 2px; border: 0; background: none; text-align: start; font-weight: 600; font-size: 16px; line-height: 1.3; }
 .nome:hover { color: var(--acao); } .s-feito .nome, .s-fora .nome { color: var(--suave); font-weight: 500; } .s-fora .nome { text-decoration: line-through; }
 .corpo p { max-width: 68ch; }
