@@ -708,6 +708,18 @@ function posicaoDinheiro(cal) {
   if (u) return { perda: u.perda, rot: `Perda se encerrar no mês ${u.mes}`, falta };
   return { perda: partes.reduce((a, x) => a + x.total, 0) + (abriu ? P.dinheiro.baixa : 0), rot: abriu ? 'Perda se parar hoje, com o encerramento da empresa' : 'Perda se parar hoje', falta, hoje: true };
 }
+// As horas lançadas, a preço de mercado. É tempo, e não dinheiro que saiu: fica fora da perda e do teto.
+function tempoSocios() {
+  const preco = P.horas.valor || {}, r = { horas: 0, valor: 0 };
+  for (const mes of Object.values(A.horas)) for (const id of Object.keys(preco)) { const n = Number(mes?.[id]) || 0; r.horas += n; r.valor += n * preco[id]; }
+  return r;
+}
+function blocoTempo() {
+  const t = tempoSocios(), prev = P.horas.previsto;
+  return prev && h('section', { class: 'bloco', id: 'tempo-socios' }, cabeca('h2', 'Tempo dos sócios, em reais', 's-tempo'),
+    h('p', { class: 'grande' }, reais(t.valor), h('small', {}, t.horas ? `${num(t.horas)} h lançadas, a preço de mercado` : 'Nenhuma hora lançada. As horas entram na tela Sócios.')),
+    h('p', { class: 'legenda' }, h('span', {}, 'Não entra na perda nem no teto.'), h('span', {}, `Previsto até o lançamento comercial: ${reais(prev.valor)}, em ${num(prev.horas)} h`)));
+}
 function medidorTeto(cal) {
   const d = posicaoDinheiro(cal), T = P.dinheiro.teto; let ac = 0;
   return h('div', { class: 'teto' },
@@ -822,7 +834,7 @@ function pauta(cal, hojeIso) {
     semConferir: P.riscos.filter(semConferir).length, semDono: semDono(ts, e.id).length };
 
   const pos = posicaoDinheiro(cal), gs = vivos('gastos'), gastos = novo.gastos.filter(g => g.tipo !== 'aporte');
-  const dinheiro = { rot: pos.rot, perda: pos.perda, teto: P.dinheiro.teto, falta: pos.falta, total: soma(gastos), n: gastos.length, semPagador: gs.filter(semPagador).length, semRecibo: gs.filter(semRecibo).length,
+  const dinheiro = { rot: pos.rot, perda: pos.perda, teto: P.dinheiro.teto, falta: pos.falta, tempo: tempoSocios(), total: soma(gastos), n: gastos.length, semPagador: gs.filter(semPagador).length, semRecibo: gs.filter(semRecibo).length,
     bolso: P.pessoas.filter(p => p.socio).map(p => ({ id: p.id, valor: doBolso(gs, p.id) })).filter(x => x.valor > 0) };
 
   const texto = v => typeof v === 'string' ? v : '';
@@ -998,6 +1010,7 @@ function telaDinheiro(cal) {
   const totAp = soc.reduce((s, p) => s + ap(p.id), 0);
   return h('div', { class: 'miolo' }, h('div', { class: 'titulo' }, h('h1', {}, 'Dinheiro'), h('button', { ico: 'recibo', class: 'cheio', type: 'button', onclick: () => abreGasto() }, 'Lançar gasto ou aporte')),
     h('section', { class: 'bloco' }, cabeca('h2', 'Quanto os sócios perdem se parar', 's-risco'), medidorTeto(cal)),
+    blocoTempo(),
     h('section', { class: 'bloco' }, cabeca('h2', 'Previsto e gasto por etapa', 's-previsto'),
       h('div', { class: 'rolo' }, h('table', {}, h('thead', {}, h('tr', {}, ['Item', 'Previsto', 'Gasto', 'Diferença'].map(x => h('th', {}, x)))),
         antes().map(e => { const itens = P.custos.filter(c => c.et === e.id), meus = gastosDe(e.id), prev = soma(itens), fora = meus.filter(x => !itens.some(c => c.id === x.item)), tem = l => l.length ? soma(l) : null;
@@ -1171,6 +1184,7 @@ function telaPauta(cal) {
     parte('Dinheiro', 'dinheiro',
       h('p', {}, `${$$.rot}: ${reais($$.perda)}, de um teto de ${reais($$.teto)}.`),
       $$.falta.length > 0 && h('p', {}, `Sem lançamento, contado pelo previsto: ${$$.falta.map(y => `${y.nome} (${plural(y.falta, 'item', 'itens')})`).join(', ')}.`),
+      $$.tempo.horas > 0 && h('p', {}, `Tempo dos sócios, fora da perda: ${reais($$.tempo.valor)}, em ${num($$.tempo.horas)} h lançadas.`),
       h('p', {}, $$.n ? `${plural($$.n, 'gasto lançado', 'gastos lançados')} ${desdeQuando}, ${reais($$.total)} no total.` : `Nenhum gasto lançado ${desdeQuando}.`),
       $$.semPagador > 0 && h('p', {}, `${plural($$.semPagador, 'lançamento', 'lançamentos')} sem dizer quem pagou.`),
       $$.semRecibo > 0 && h('p', {}, `${plural($$.semRecibo, 'lançamento', 'lançamentos')} sem recibo.`),
@@ -1652,6 +1666,6 @@ async function comeca() {
   try { await conecta(); } catch (e) { conexao = null; entradaChave(e.message); }
 }
 
-if (typeof globalThis.__testePainel === 'function') globalThis.__testePainel({ poe: (p, a) => { P = p; A = a || vazio(); }, julga, serie, avaliaRegras, quotas, junta, muda, custoDe, posicaoDinheiro, lerNumero, calendario, conta, vazio, maisMeses, mesesEntre, limite, semMedida, condicoes, mudancas, espera, prazo, atrasada, tarefa, visita, ultimaDeCada, donoDe, escolhaDaTarefa, aConfirmar, ultimaReuniao, retrato, desde, registroReuniao, anotacaoDe, pauta, semPagador, semRecibo, doBolso, semConferir, presaPor, liberadaPor, emRoda, carga, todas, ritmoHoras, proximaReuniao, quandoReuniao, tarefaDoAssunto, deTodos, voto, semDono });
+if (typeof globalThis.__testePainel === 'function') globalThis.__testePainel({ poe: (p, a) => { P = p; A = a || vazio(); }, julga, serie, avaliaRegras, quotas, junta, muda, custoDe, posicaoDinheiro, tempoSocios, lerNumero, calendario, conta, vazio, maisMeses, mesesEntre, limite, semMedida, condicoes, mudancas, espera, prazo, atrasada, tarefa, visita, ultimaDeCada, donoDe, escolhaDaTarefa, aConfirmar, ultimaReuniao, retrato, desde, registroReuniao, anotacaoDe, pauta, semPagador, semRecibo, doBolso, semConferir, presaPor, liberadaPor, emRoda, carga, todas, ritmoHoras, proximaReuniao, quandoReuniao, tarefaDoAssunto, deTodos, voto, semDono });
 else comeca().catch(erroGeral);
 })();
