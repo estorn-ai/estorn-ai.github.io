@@ -71,7 +71,7 @@ const ICONES = {
 };
 const icone = n => h('svg:svg', { class: 'ico', viewBox: `0 0 ${ICONES[n][0]} 512`, 'aria-hidden': 'true', focusable: 'false' }, h('svg:path', { d: ICONES[n][1] }));
 const opcoes = (lista, atual) => lista.map(([v, r]) => h('option', { value: v, selected: String(v) === String(atual ?? '') }, r));
-const fonteDe = f => /^\d/.test(f) ? `estudo, seção ${f}` : /^plano/.test(f) ? f.replace('plano', 'plano de negócios') : /^proposta/.test(f) ? f : `estudo, ${f}`;
+const fonteDe = f => /^\d/.test(f) ? `estudo, seção ${f}` : /^plano/.test(f) ? f.replace('plano', 'plano de negócios') : /^(proposta|ideia)/.test(f) ? f : `estudo, ${f}`;
 const doisD = n => String(n).padStart(2, '0');
 const isoDe = d => `${d.getFullYear()}-${doisD(d.getMonth() + 1)}-${doisD(d.getDate())}`;
 const deIso = s => { const [a, m, d] = s.split('-').map(Number); return new Date(a, m - 1, d); };
